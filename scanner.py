@@ -101,6 +101,19 @@ def fetch_twelvedata(symbol: str, key: str, calendar: str = "ny") -> pd.DataFram
     return to_4h(df[["open", "high", "low", "close"]].astype(float), calendar=calendar)
 
 
+# Indices: Twelve Data's free plan has none, so use Yahoo futures (trade ~23h like CFDs).
+YAHOO = {"US500": "ES=F", "US100": "NQ=F", "US30": "YM=F"}
+
+
+def fetch_yahoo(symbol: str) -> pd.DataFrame:
+    import yfinance as yf
+    h1 = yf.Ticker(YAHOO[symbol]).history(period="180d", interval="1h", auto_adjust=False)
+    if h1.empty:
+        raise RuntimeError("Yahoo returned no data")
+    h1 = h1.rename(columns=str.lower)[["open", "high", "low", "close"]].astype(float)
+    return to_4h(h1, calendar="ny")
+
+
 def load_csv(path: str) -> pd.DataFrame:
     import run
     return run.load(path)
@@ -228,7 +241,7 @@ def run_kind_crypto(now: datetime | None = None) -> str | None:
 # group -> (Telegram token secret, calendar)
 GROUPS = {
     "fx": ("TELEGRAM_TOKEN", "ny"),
-    "indices": ("TELEGRAM_TOKEN_INDICES", "ny"),
+    "indices": ("TELEGRAM_TOKEN", "ny"),          # same "CFD POI scanner" bot as FX
     "crypto": ("TELEGRAM_TOKEN_CRYPTO", "utc"),
 }
 
@@ -330,11 +343,14 @@ def main() -> None:
 
         markets = []
         for s in symbols:
-            if td_key and calls:
+            if td_key and calls and s not in YAHOO:
                 time.sleep(8)  # free plan: 8 requests a minute
             calls += 1
             try:
-                df = fetch_twelvedata(s, td_key, calendar) if td_key else fetch_oanda(s, os.environ["OANDA_TOKEN"])
+                if s in YAHOO:
+                    df = fetch_yahoo(s)
+                else:
+                    df = fetch_twelvedata(s, td_key, calendar) if td_key else fetch_oanda(s, os.environ["OANDA_TOKEN"])
                 markets.append((s, df))
                 print(f"[{group}] {s}: {len(df)} candles, last {df.index[-1]}, close {df['close'].iloc[-1]}")
             except Exception as e:  # one bad market must not stop the others

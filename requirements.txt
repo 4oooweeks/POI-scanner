@@ -5,3 +5,4 @@ mplfinance
 requests
 pytest
 six
+yfinance

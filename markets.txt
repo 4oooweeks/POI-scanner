@@ -1,6 +1,6 @@
 # One market per line, written like EUR_USD. Lines starting with # are switched off.
 # Each [group] sends to its own Telegram bot:
-#   [fx] -> TELEGRAM_TOKEN   [indices] -> TELEGRAM_TOKEN_INDICES   [crypto] -> TELEGRAM_TOKEN_CRYPTO
+#   [fx] and [indices] -> TELEGRAM_TOKEN (CFD POI scanner bot)   [crypto] -> TELEGRAM_TOKEN_CRYPTO
 
 [fx]
 EUR_USD
@@ -34,10 +34,11 @@ CHF_JPY
 # XAU_USD   # gold: not yet tested with your rules
 
 [indices]
-SPX         # US500
-NDX         # US100
-DJI         # US30
-GDAXI       # GER40
+# Prices from Yahoo futures: ES (US500), NQ (US100), YM (US30)
+US500
+US100
+US30
+# GER40 off: no free 24h DAX feed yet
 
 [crypto]
 BTC_USD
