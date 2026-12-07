@@ -40,7 +40,7 @@ jobs:
           git config user.email "poi-scanner@users.noreply.github.com"
           git checkout --orphan review
           git rm -rq --cached .
-          git add review_charts
+          git add -f review_charts
           git commit -qm "Review charts"
           git push -fq origin review
       - if: github.event.inputs.kind != 'review'
