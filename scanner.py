@@ -274,7 +274,8 @@ def scan(symbol: str, df: pd.DataFrame, state: dict, send) -> int:
         top, bot = (z.range_top, z.range_bottom) if kind == "range" else (z.top, z.bottom)
         print(f"ALERT,{symbol.replace('_', '')},{z.time:%Y-%m-%d %H:%M},"
               f"{'demand' if z.direction == 'bullish' else 'supply'},{kind},{fmt(bot)},{fmt(top)},"
-              f"{'+'.join(z.confluences)},{dist:.1f}")
+              f"{'+'.join(z.confluences)},{dist:.1f},"
+              f"{(z.top - z.bottom) / (df['high'] - df['low']).rolling(d.ATR_PERIOD, min_periods=1).mean().iloc[z.idx]:.2f}")
         out_dir = Path(os.environ.get("CHART_DIR", "/tmp"))
         out_dir.mkdir(parents=True, exist_ok=True)
         png = chart(df, z, symbol, out_dir / f"{symbol}_{z.time:%Y%m%d_%H%M}_{z.direction}_{kind}.png")
