@@ -139,10 +139,11 @@ def test_refined_covers_gap_candle_wick_and_range_covers_push():
     assert z.range_top == 1.3089  # back to the swing high the push started from
 
 
-def test_two_alerts_range_and_refined():
+def test_refined_alerts_only():
+    # Otto, Dec 7 review: range alerts not interesting -> only the refined zone alerts
     hits = d.alerts(make(BEAR))
     kinds = {k for z, k, _ in hits if z.idx == 7}
-    assert kinds == {"range", "refined"}
+    assert kinds == {"refined"}
 
 
 def test_scanner_sends_each_alert_once(tmp_path):

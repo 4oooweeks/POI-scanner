@@ -266,6 +266,10 @@ def avg_range(df: pd.DataFrame, period: int = ATR_PERIOD) -> float:
     return float((df["high"] - df["low"]).tail(period).mean())
 
 
+# Dec 7 review (Otto): range alerts were 14/20 invalid, 0 high probability -> refined only.
+SEND_RANGE_ALERTS = False
+
+
 def alerts(df: pd.DataFrame, zones: list[Zone] | None = None) -> list[tuple[Zone, str, float]]:
     """Live zones (refined zone not yet touched) with >= 1 confluence.
     Two separate alerts per zone, each when price is within PROXIMITY_CANDLES average
@@ -282,7 +286,7 @@ def alerts(df: pd.DataFrame, zones: list[Zone] | None = None) -> list[tuple[Zone
         if z.mitigated_idx is not None or z.score == 0 or z.end_idx + 2 >= len(df) - 1:
             continue
         edges = [("refined", z.top, z.bottom)]
-        if (z.range_top, z.range_bottom) != (z.top, z.bottom):
+        if SEND_RANGE_ALERTS and (z.range_top, z.range_bottom) != (z.top, z.bottom):
             edges.insert(0, ("range", z.range_top, z.range_bottom))
         for kind, top, bottom in edges:
             dist = (last - top) if z.direction == "bullish" else (bottom - last)
