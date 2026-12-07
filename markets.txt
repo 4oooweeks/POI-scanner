@@ -1,4 +1,4 @@
-# One OANDA instrument per line. Lines starting with # are switched off.
+# One market per line, written like EUR_USD. Lines starting with # are switched off.
 EUR_USD
 GBP_USD
 # Add once tested on gold and indices:

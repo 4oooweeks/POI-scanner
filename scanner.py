@@ -8,7 +8,8 @@ Runs on GitHub Actions just after every 4H candle close (New York time 17, 21, 0
   Each alert picture goes out once; state.json remembers what was sent.
 
 Secrets (GitHub repo -> Settings -> Secrets and variables -> Actions):
-  OANDA_TOKEN        API token of your OANDA demo account
+  TWELVEDATA_KEY     free API key from twelvedata.com (price data)
+  OANDA_TOKEN        optional alternative price feed (OANDA v20 API token)
   TELEGRAM_TOKEN     token from @BotFather
   TELEGRAM_CHAT_ID   optional: found automatically after you message your bot
 
@@ -20,6 +21,7 @@ import argparse
 import json
 import os
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -56,6 +58,36 @@ def fetch_oanda(symbol: str, token: str) -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=["time", "open", "high", "low", "close"])
     df.index = pd.to_datetime(df.pop("time"), utc=True).dt.tz_convert("America/New_York")
     return df
+
+
+TD_URL = "https://api.twelvedata.com/time_series"
+
+
+def to_4h(h1: pd.DataFrame, now: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Build 4H candles from 1H candles, aligned like TradingView/OANDA:
+    New York wall-clock bins 17-21, 21-01, 01-05, 05-09, 09-13, 13-17. Unfinished last candle dropped."""
+    ny = h1.index.tz_convert("America/New_York").tz_localize(None)  # wall clock handles summer/winter time
+    h1 = h1.set_axis(ny)
+    out = h1.resample("4h", offset="1h").agg(
+        {"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    now = (now or pd.Timestamp.now(tz="America/New_York")).tz_convert("America/New_York").tz_localize(None)
+    out = out[out.index + pd.Timedelta(hours=4) <= now]
+    out.index = out.index.tz_localize("America/New_York", ambiguous=False, nonexistent="shift_forward")
+    return out.tail(CANDLES)
+
+
+def fetch_twelvedata(symbol: str, key: str) -> pd.DataFrame:
+    """1H candles from Twelve Data, turned into New York-aligned 4H candles."""
+    r = requests.get(TD_URL, params={
+        "symbol": symbol.replace("_", "/"), "interval": "1h", "outputsize": 5000,
+        "timezone": "UTC", "order": "asc", "apikey": key}, timeout=30)
+    r.raise_for_status()
+    j = r.json()
+    if j.get("status") != "ok":
+        raise RuntimeError(j.get("message", j))
+    df = pd.DataFrame(j["values"])
+    df.index = pd.to_datetime(df.pop("datetime")).dt.tz_localize("UTC")
+    return to_4h(df[["open", "high", "low", "close"]].astype(float))
 
 
 def load_csv(path: str) -> pd.DataFrame:
@@ -191,7 +223,7 @@ def scan(symbol: str, df: pd.DataFrame, state: dict, send) -> int:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--csv", help="test on a TradingView CSV instead of OANDA")
+    ap.add_argument("--csv", help="test on a TradingView CSV instead of live prices")
     ap.add_argument("--symbol", default="TEST")
     ap.add_argument("--dry-run", action="store_true", help="print alerts, send nothing, save nothing")
     ap.add_argument("--kind", choices=["auto", "daily", "4h"], default="auto")
@@ -221,11 +253,17 @@ def main() -> None:
         markets = [(a.symbol, load_csv(a.csv))]
     else:
         names = [s.split("#")[0].strip() for s in (HERE / "markets.txt").read_text().splitlines()]
-        tok = os.environ["OANDA_TOKEN"]
+        td_key = os.environ.get("TWELVEDATA_KEY")
+        if td_key:
+            fetch = lambda s: fetch_twelvedata(s, td_key)
+        else:
+            fetch = lambda s: fetch_oanda(s, os.environ["OANDA_TOKEN"])
         markets = []
-        for s in filter(None, names):
+        for i, s in enumerate(filter(None, names)):
+            if td_key and i:
+                time.sleep(8)  # free plan: 8 requests a minute
             try:
-                markets.append((s, fetch_oanda(s, tok)))
+                markets.append((s, fetch(s)))
             except Exception as e:  # one bad market must not stop the others
                 print(f"{s}: could not download ({e})")
 

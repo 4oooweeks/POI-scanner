@@ -3,7 +3,7 @@
 Finds Otto's HP 4H zones and sends Telegram alerts. It never places trades.
 
 - `detector.py`: the rules. All tunable numbers are at the top.
-- `scanner.py`: runs after each 4H close (silent alerts) plus a daily briefing at the 17:00 New York close. Downloads OANDA 4H candles, sends new alerts, remembers them in `state.json`.
+- `scanner.py`: runs after each 4H close (silent alerts) plus a daily briefing at the 17:00 New York close. Downloads 1H prices from Twelve Data (or OANDA), builds New York-aligned 4H candles, sends new alerts, remembers them in `state.json`.
 - `markets.txt`: which markets to scan.
 - `run.py`: draw zones on a TradingView CSV to compare with your own markings.
 - `test_detector.py`: your approved examples. The hourly job refuses to run if a rule change breaks one.
@@ -13,4 +13,4 @@ Change `detector.py` (or a number at its top), add a test for the new example, p
 The next hourly run uses the new rules. Nothing else to restart.
 
 ## Secrets (Settings > Secrets and variables > Actions)
-`OANDA_TOKEN`, `TELEGRAM_TOKEN`, optional `TELEGRAM_CHAT_ID`.
+`TWELVEDATA_KEY` (or `OANDA_TOKEN`), `TELEGRAM_TOKEN`, optional `TELEGRAM_CHAT_ID`.

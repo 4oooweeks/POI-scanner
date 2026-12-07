@@ -31,6 +31,7 @@ jobs:
       - run: python -m pytest -q       # never scan with rules that break your approved examples
       - run: python scanner.py --kind ${{ github.event.inputs.kind || 'auto' }}
         env:
+          TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
           OANDA_TOKEN: ${{ secrets.OANDA_TOKEN }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}

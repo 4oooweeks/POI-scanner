@@ -171,3 +171,20 @@ def test_no_runs_over_the_weekend():
     assert scanner.run_kind(datetime(2026, 12, 5, 22, 5, tzinfo=timezone.utc)) is None    # Sat 17:05 NY
     assert scanner.run_kind(datetime(2026, 12, 7, 2, 5, tzinfo=timezone.utc)) == "4h"      # Sun 21:05 NY
     assert scanner.run_kind(datetime(2026, 12, 4, 22, 5, tzinfo=timezone.utc)) == "daily"  # Fri 17:05 NY
+
+
+def test_4h_candles_built_from_1h_on_new_york_closes():
+    import scanner
+    # Winter (EST, UTC-5): 4H opens at 17,21,01,05,09,13 NY = 22,02,06,10,14,18 UTC
+    idx = pd.date_range("2026-12-01 22:00", periods=12, freq="1h", tz="UTC")
+    h1 = pd.DataFrame({"open": range(12), "high": [x + 1 for x in range(12)],
+                       "low": [x - 1 for x in range(12)], "close": [x + 0.5 for x in range(12)]},
+                      index=idx).astype(float)
+    now = pd.Timestamp("2026-12-02 09:30", tz="UTC")  # third 4H candle not finished yet
+    out = scanner.to_4h(h1, now)
+    assert [t.hour for t in out.index] == [17, 21]
+    assert out.iloc[0].to_dict() == {"open": 0, "high": 4, "low": -1, "close": 3.5}
+    # Summer (EDT, UTC-4): 17:00 NY = 21:00 UTC
+    idx = pd.date_range("2026-07-01 21:00", periods=4, freq="1h", tz="UTC")
+    out = scanner.to_4h(h1.iloc[:4].set_axis(idx), pd.Timestamp("2026-07-02 03:00", tz="UTC"))
+    assert [t.hour for t in out.index] == [17]
