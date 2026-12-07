@@ -188,3 +188,26 @@ def test_4h_candles_built_from_1h_on_new_york_closes():
     idx = pd.date_range("2026-07-01 21:00", periods=4, freq="1h", tz="UTC")
     out = scanner.to_4h(h1.iloc[:4].set_axis(idx), pd.Timestamp("2026-07-02 03:00", tz="UTC"))
     assert [t.hour for t in out.index] == [17]
+
+
+def test_markets_file_groups_and_crypto_schedule():
+    from datetime import datetime, timezone
+    import scanner
+    g = scanner.read_markets()
+    assert "EUR_USD" in g["fx"] and "BTC_USD" in g["crypto"] and "SPX" in g["indices"]
+    assert scanner.run_kind_crypto(datetime(2026, 12, 5, 0, 5, tzinfo=timezone.utc)) == "daily"  # Saturday too
+    assert scanner.run_kind_crypto(datetime(2026, 12, 5, 8, 5, tzinfo=timezone.utc)) == "4h"
+    assert scanner.run_kind_crypto(datetime(2026, 12, 5, 9, 5, tzinfo=timezone.utc)) is None
+
+
+def test_crypto_candles_on_utc_and_weekends_kept():
+    import scanner
+    idx = pd.date_range("2026-12-05 00:00", periods=9, freq="1h", tz="UTC")  # Saturday
+    h1 = pd.DataFrame({"open": 1.0, "high": 2.0, "low": 0.5, "close": 1.5}, index=idx)
+    out = scanner.to_4h(h1, pd.Timestamp("2026-12-05 09:00", tz="UTC"), calendar="utc")
+    assert [t.hour for t in out.index] == [0, 4]
+
+
+def test_alert_text_is_short():
+    import scanner
+    assert scanner.caption("BTC_USD", None, "range", 0, 0) == "BTCUSD 4H POI spotted."

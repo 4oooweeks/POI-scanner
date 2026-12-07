@@ -63,9 +63,17 @@ def fetch_oanda(symbol: str, token: str) -> pd.DataFrame:
 TD_URL = "https://api.twelvedata.com/time_series"
 
 
-def to_4h(h1: pd.DataFrame, now: pd.Timestamp | None = None) -> pd.DataFrame:
+def to_4h(h1: pd.DataFrame, now: pd.Timestamp | None = None, calendar: str = "ny") -> pd.DataFrame:
     """Build 4H candles from 1H candles, aligned like TradingView/OANDA:
     New York wall-clock bins 17-21, 21-01, 01-05, 05-09, 09-13, 13-17. Unfinished last candle dropped."""
+    if calendar == "utc":  # crypto: trades 24/7, TradingView 4H candles start at 00:00 UTC
+        utc = h1.index.tz_convert("UTC").tz_localize(None)
+        out = h1.set_axis(utc).resample("4h").agg(
+            {"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+        now = (now or pd.Timestamp.now(tz="UTC")).tz_convert("UTC").tz_localize(None)
+        out = out[out.index + pd.Timedelta(hours=4) <= now]
+        out.index = out.index.tz_localize("UTC")
+        return out.tail(CANDLES)
     ny = h1.index.tz_convert("America/New_York").tz_localize(None)  # wall clock handles summer/winter time
     h1 = h1.set_axis(ny)
     # FX is closed Fri 17:00 to Sun 17:00 New York: drop any stray weekend ticks so candles match TradingView
@@ -79,7 +87,7 @@ def to_4h(h1: pd.DataFrame, now: pd.Timestamp | None = None) -> pd.DataFrame:
     return out.tail(CANDLES)
 
 
-def fetch_twelvedata(symbol: str, key: str) -> pd.DataFrame:
+def fetch_twelvedata(symbol: str, key: str, calendar: str = "ny") -> pd.DataFrame:
     """1H candles from Twelve Data, turned into New York-aligned 4H candles."""
     r = requests.get(TD_URL, params={
         "symbol": symbol.replace("_", "/"), "interval": "1h", "outputsize": 5000,
@@ -90,7 +98,7 @@ def fetch_twelvedata(symbol: str, key: str) -> pd.DataFrame:
         raise RuntimeError(j.get("message", j))
     df = pd.DataFrame(j["values"])
     df.index = pd.to_datetime(df.pop("datetime")).dt.tz_localize("UTC")
-    return to_4h(df[["open", "high", "low", "close"]].astype(float))
+    return to_4h(df[["open", "high", "low", "close"]].astype(float), calendar=calendar)
 
 
 def load_csv(path: str) -> pd.DataFrame:
@@ -140,31 +148,31 @@ def fmt(x: float) -> str:
 
 
 def caption(symbol: str, z: d.Zone, kind: str, dist: float, last: float) -> str:
-    top, bot = (z.range_top, z.range_bottom) if kind == "range" else (z.top, z.bottom)
-    side = "SUPPLY (bearish)" if z.direction == "bearish" else "DEMAND (bullish)"
-    where = "price is INSIDE" if dist == 0 else f"{dist:.1f} avg 4H candles away"
-    return (
-        f"<b>{symbol.replace('_', '')} 4H {kind.upper()} zone</b>\n"
-        f"{side}\n"
-        f"Zone: {fmt(bot)} - {fmt(top)}\n"
-        f"Refined: {fmt(z.bottom)} - {fmt(z.top)} | Range: {fmt(z.range_bottom)} - {fmt(z.range_top)}\n"
-        f"Formed: {z.time:%d %b %H:%M} NY\n"
-        f"Confluences {z.score}/3: {', '.join(z.confluences)}\n"
-        f"Price {fmt(last)}, {where}"
-    )
+    return f"{symbol.replace('_', '')} 4H POI spotted."
+
+
+NEON = mpf.make_mpf_style(
+    base_mpf_style="nightclouds",
+    marketcolors=mpf.make_marketcolors(up="#00ffa3", down="#ff2e88", edge="inherit",
+                                       wick={"up": "#00ffa3", "down": "#ff2e88"}),
+    facecolor="#0a0e1a", figcolor="#0a0e1a", edgecolor="#1f2a44",
+    gridcolor="#1a2238", gridstyle=":",
+    rc={"axes.labelcolor": "#8fa3c7", "xtick.color": "#8fa3c7", "ytick.color": "#8fa3c7",
+        "text.color": "#e6f1ff", "font.size": 10},
+)
 
 
 def chart(df: pd.DataFrame, z: d.Zone, symbol: str, out: Path) -> Path:
     view = df.iloc[max(0, z.idx - 40):]
     if len(view) > 160:
         view = df.tail(160)
-    col = "#c0392b" if z.direction == "bearish" else "#1e8449"
+    col = "#ff2e88" if z.direction == "bearish" else "#00e5ff"
     where = view.index >= z.time
-    fills = [dict(y1=z.range_bottom, y2=z.range_top, where=where, alpha=0.12, color=col),
-             dict(y1=z.bottom, y2=z.top, where=where, alpha=0.35, color=col)]
-    mpf.plot(view, type="candle", style="yahoo", fill_between=fills, figsize=(12, 6),
-             title=f"{symbol.replace('_', '')} 4H  {z.direction} zone {z.time:%d %b %H:%M}",
-             savefig=dict(fname=out, dpi=100, bbox_inches="tight"))
+    fills = [dict(y1=z.range_bottom, y2=z.range_top, where=where, alpha=0.10, color=col),
+             dict(y1=z.bottom, y2=z.top, where=where, alpha=0.30, color=col)]
+    mpf.plot(view, type="candle", style=NEON, fill_between=fills, figsize=(12, 6),
+             title=f"{symbol.replace('_', '')} 4H  POI  {z.time:%d %b %H:%M}", ylabel="",
+             savefig=dict(fname=out, dpi=110, bbox_inches="tight", facecolor="#0a0e1a"))
     return out
 
 
@@ -200,10 +208,41 @@ def run_kind(now: datetime | None = None) -> str | None:
     return "daily" if ny.hour == DAILY_CLOSE_NY else "4h"
 
 
+def run_kind_crypto(now: datetime | None = None) -> str | None:
+    """Crypto 4H candles close at 00, 04, 08, 12, 16, 20 UTC, every day. Daily close = 00:00 UTC."""
+    u = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    if u.hour % 4 or u.minute > 50:
+        return None
+    return "daily" if u.hour == 0 else "4h"
+
+
+# group -> (Telegram token secret, calendar)
+GROUPS = {
+    "fx": ("TELEGRAM_TOKEN", "ny"),
+    "indices": ("TELEGRAM_TOKEN_INDICES", "ny"),
+    "crypto": ("TELEGRAM_TOKEN_CRYPTO", "utc"),
+}
+
+
+def read_markets(path: Path = HERE / "markets.txt") -> dict[str, list[str]]:
+    """markets.txt: [fx] / [indices] / [crypto] headers, one market per line, # = off."""
+    groups: dict[str, list[str]] = {}
+    cur = "fx"
+    for line in path.read_text().splitlines():
+        line = line.split("#")[0].strip()
+        if not line:
+            continue
+        if line.startswith("[") and line.endswith("]"):
+            cur = line[1:-1].strip().lower()
+            continue
+        groups.setdefault(cur, []).append(line)
+    return groups
+
+
 def briefing(rows: list[tuple[str, d.Zone, str, float]]) -> str:
     if not rows:
-        return "<b>Daily POI briefing</b>\nNo live zones within range for tomorrow."
-    lines = ["<b>Daily POI briefing</b> (zones within 5 avg 4H candles)"]
+        return "Daily POI briefing\nNo live zones within range."
+    lines = ["Daily POI briefing"]
     for sym, z, kind, dist in sorted(rows, key=lambda r: (-r[1].score, r[3])):
         top, bot = (z.range_top, z.range_bottom) if kind == "range" else (z.top, z.bottom)
         side = "supply" if z.direction == "bearish" else "demand"
@@ -236,53 +275,59 @@ def main() -> None:
     ap.add_argument("--symbol", default="TEST")
     ap.add_argument("--dry-run", action="store_true", help="print alerts, send nothing, save nothing")
     ap.add_argument("--kind", choices=["auto", "daily", "4h"], default="auto")
+    ap.add_argument("--only", help="run one group only: fx, indices or crypto")
     a = ap.parse_args()
 
-    kind = run_kind() if a.kind == "auto" else a.kind
-    if kind is None:
-        print("Not just after a 4H close in New York time: nothing to do.")
+    if a.csv:  # offline test
+        df = load_csv(a.csv)
+        for z, k, dist in d.alerts(df):
+            print(caption(a.symbol, z, k, dist, 0), z.time, k)
         return
-    silent = kind == "4h"
-
-    if a.dry_run:
-        def send(text, png):
-            print("-" * 40, f"\n{text}\n[chart: {png}]")
-        def say(text):
-            print("=" * 40, f"\n{text}")
-    else:
-        token = os.environ["TELEGRAM_TOKEN"]
-        chat = telegram_chat_id(token)
-        def send(text, png):
-            send_photo(token, chat, text, png, silent)
-        def say(text):
-            send_text(token, chat, text)
 
     state = {} if a.dry_run else load_state()
-    if a.csv:
-        markets = [(a.symbol, load_csv(a.csv))]
-    else:
-        names = [s.split("#")[0].strip() for s in (HERE / "markets.txt").read_text().splitlines()]
-        td_key = os.environ.get("TWELVEDATA_KEY")
-        if td_key:
-            fetch = lambda s: fetch_twelvedata(s, td_key)
+    td_key = os.environ.get("TWELVEDATA_KEY")
+    chat_env = os.environ.get("TELEGRAM_CHAT_ID")
+    calls = 0
+    for group, symbols in read_markets().items():
+        if a.only and group != a.only:
+            continue
+        if group not in GROUPS:
+            print(f"[{group}] unknown group, skipped")
+            continue
+        secret, calendar = GROUPS[group]
+        kind = a.kind if a.kind != "auto" else (run_kind_crypto() if calendar == "utc" else run_kind())
+        if kind is None:
+            print(f"[{group}] not just after a 4H close: skipped")
+            continue
+        token = os.environ.get(secret)
+        if not token and not a.dry_run:
+            print(f"[{group}] no {secret} secret yet: skipped")
+            continue
+        silent = kind == "4h"
+        if a.dry_run:
+            send = lambda text, png: print("-", text, png)
+            say = lambda text: print("=", text)
         else:
-            fetch = lambda s: fetch_oanda(s, os.environ["OANDA_TOKEN"])
-        markets = []
-        for i, s in enumerate(filter(None, names)):
-            if td_key and i:
-                time.sleep(8)  # free plan: 8 requests a minute
-            try:
-                df = fetch(s)
-                markets.append((s, df))
-                print(f"{s}: {len(df)} candles, last {df.index[-1]}; "
-                      f"weekend candles: {int(((df.index.dayofweek == 5) | (df.index.dayofweek == 6) & (df.index.hour < 17)).sum())}")
-            except Exception as e:  # one bad market must not stop the others
-                print(f"{s}: could not download ({e})")
+            chat = chat_env or telegram_chat_id(token)
+            send = lambda text, png, t=token, c=chat, q=silent: send_photo(t, c, text, png, q)
+            say = lambda text, t=token, c=chat: send_text(t, c, text)
 
-    if kind == "daily":
-        say(briefing([(s, z, k, dist) for s, df in markets for z, k, dist in d.alerts(df)]))
-    total = sum(scan(s, df, state, send) for s, df in markets)
-    print(f"{kind} run: {len(markets)} markets scanned, {total} new alerts")
+        markets = []
+        for s in symbols:
+            if td_key and calls:
+                time.sleep(8)  # free plan: 8 requests a minute
+            calls += 1
+            try:
+                df = fetch_twelvedata(s, td_key, calendar) if td_key else fetch_oanda(s, os.environ["OANDA_TOKEN"])
+                markets.append((s, df))
+                print(f"[{group}] {s}: {len(df)} candles, last {df.index[-1]}, close {df['close'].iloc[-1]}")
+            except Exception as e:  # one bad market must not stop the others
+                print(f"[{group}] {s}: could not download ({e})")
+
+        if kind == "daily":
+            say(briefing([(s, z, k, dist) for s, df in markets for z, k, dist in d.alerts(df)]))
+        total = sum(scan(s, df, state, send) for s, df in markets)
+        print(f"[{group}] {kind} run: {len(markets)} markets scanned, {total} new alerts")
     if not a.dry_run:
         save_state(state)
 

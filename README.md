@@ -14,3 +14,9 @@ The next hourly run uses the new rules. Nothing else to restart.
 
 ## Secrets (Settings > Secrets and variables > Actions)
 `TWELVEDATA_KEY` (or `OANDA_TOKEN`), `TELEGRAM_TOKEN`, optional `TELEGRAM_CHAT_ID`.
+
+## Alert groups
+`markets.txt` has three sections, each sent by its own Telegram bot:
+`[fx]` uses secret `TELEGRAM_TOKEN`, `[indices]` uses `TELEGRAM_TOKEN_INDICES`, `[crypto]` uses `TELEGRAM_TOKEN_CRYPTO`.
+All bots send to the same `TELEGRAM_CHAT_ID`. A group without its token secret is skipped.
+Crypto candles are 4H on UTC (00, 04, 08...), 7 days a week; FX and indices use New York closes.
