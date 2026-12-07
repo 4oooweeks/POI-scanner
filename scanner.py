@@ -314,6 +314,20 @@ def run_kind_crypto(now: datetime | None = None) -> str | None:
     return "daily" if u.hour == 0 else "4h"
 
 
+def latest_close(calendar: str, now: datetime | None = None) -> tuple[datetime, str] | None:
+    """The most recent 4H close for this calendar (within the last 4 hours) and its kind.
+    GitHub often starts scheduled runs up to an hour late, or skips one; the scanner therefore
+    processes the latest close it hasn't handled yet instead of needing to start on time."""
+    now = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    hour = now.replace(minute=0, second=0, microsecond=0)
+    for back in range(4):
+        t = hour - pd.Timedelta(hours=back)
+        k = run_kind_crypto(t) if calendar == "utc" else run_kind(t)
+        if k:
+            return t, k
+    return None
+
+
 # group -> (Telegram token secret, calendar)
 GROUPS = {
     "fx": ("TELEGRAM_TOKEN", "ny"),
@@ -448,10 +462,17 @@ def main() -> None:
             print(f"[{group}] unknown group, skipped")
             continue
         secret, calendar = GROUPS[group]
-        kind = a.kind if a.kind != "auto" else (run_kind_crypto() if calendar == "utc" else run_kind())
-        if kind is None:
-            print(f"[{group}] not just after a 4H close: skipped")
-            continue
+        close_key = None
+        if a.kind != "auto":
+            kind = a.kind
+        else:
+            lc = latest_close(calendar)
+            done = state.setdefault("_closes", {}) if not a.dry_run else {}
+            if lc is None or done.get(group) == lc[0].isoformat():
+                print(f"[{group}] no new 4H close since last scan: skipped")
+                continue
+            close_key, kind = lc[0].isoformat(), lc[1]
+            print(f"[{group}] handling the {kind} close of {lc[0]:%Y-%m-%d %H:%M} UTC")
         token = os.environ.get(secret)
         if not token and not a.dry_run:
             print(f"[{group}] no {secret} secret yet: skipped")
@@ -505,6 +526,8 @@ def main() -> None:
                 print(f"[{group}] briefing not sent: {e}")
         total = sum(scan(s, df, state, send) for s, df in markets)
         print(f"[{group}] {kind} run: {len(markets)} markets scanned, {total} new alerts")
+        if close_key and not a.dry_run:
+            state["_closes"][group] = close_key
     if not a.dry_run:
         save_state(state)
 

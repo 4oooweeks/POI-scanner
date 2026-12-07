@@ -225,3 +225,16 @@ def test_closest_list_sorted_by_distance():
             ("GBP_USD", d.Zone(idx=1, time=None, direction="bullish", top=1.3, bottom=1.2, end_idx=1), 0.0)]
     text = scanner.closest_text(rows)
     assert text.index("GBPUSD") < text.index("EURUSD") and "price inside" in text
+
+
+def test_late_github_runs_still_handle_the_close():
+    # GitHub started the 17:05 NY run at 17:58 and every scan was skipped (Dec 7).
+    import scanner
+    from datetime import datetime, timezone
+    t, k = scanner.latest_close("ny", datetime(2026, 12, 7, 22, 58, tzinfo=timezone.utc))  # 17:58 NY
+    assert (t.hour, k) == (22, "daily")
+    t, k = scanner.latest_close("ny", datetime(2026, 12, 8, 4, 40, tzinfo=timezone.utc))   # 23:40 NY
+    assert (t.hour, k) == (2, "4h")                                                       # 21:00 NY close
+    assert scanner.latest_close("ny", datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)) is None  # Saturday
+    t, k = scanner.latest_close("utc", datetime(2026, 12, 5, 0, 55, tzinfo=timezone.utc))
+    assert (t.hour, k) == (0, "daily")
