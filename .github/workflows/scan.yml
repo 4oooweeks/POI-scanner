@@ -11,7 +11,7 @@ on:
         description: "daily = full briefing now, 4h = new alerts only"
         default: daily
         type: choice
-        options: [daily, 4h, review]
+        options: [daily, 4h, review, probe]
 
 permissions:
   contents: write          # to save state.json (which alerts were already sent)
@@ -43,7 +43,13 @@ jobs:
           git add -f review_charts
           git commit -qm "Review charts"
           git push -fq origin review
-      - if: github.event.inputs.kind != 'review'
+      - if: github.event.inputs.kind == 'probe'    # test crypto + indices data, send nothing
+        run: |
+          python scanner.py --kind daily --dry-run --only crypto
+          python scanner.py --kind daily --dry-run --only indices
+        env:
+          TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
+      - if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe'
         run: python scanner.py --kind ${{ github.event.inputs.kind || 'auto' }}
         env:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
@@ -53,7 +59,7 @@ jobs:
           TELEGRAM_TOKEN_CRYPTO: ${{ secrets.TELEGRAM_TOKEN_CRYPTO }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: Save alert memory
-        if: github.event.inputs.kind != 'review'
+        if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe'
         run: |
           git config user.name "poi-scanner"
           git config user.email "poi-scanner@users.noreply.github.com"
