@@ -272,7 +272,10 @@ def main() -> None:
             if td_key and i:
                 time.sleep(8)  # free plan: 8 requests a minute
             try:
-                markets.append((s, fetch(s)))
+                df = fetch(s)
+                markets.append((s, df))
+                print(f"{s}: {len(df)} candles, last {df.index[-1]}; "
+                      f"weekend candles: {int(((df.index.dayofweek == 5) | (df.index.dayofweek == 6) & (df.index.hour < 17)).sum())}")
             except Exception as e:  # one bad market must not stop the others
                 print(f"{s}: could not download ({e})")
 
