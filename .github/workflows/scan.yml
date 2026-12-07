@@ -38,6 +38,7 @@ jobs:
         env:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
           CHART_DIR: review_charts
+          EXPORT_DIR: review_charts/candles
       - if: github.event.inputs.kind == 'review'   # charts go to the "review" branch, main untouched
         run: |
           git config user.name "poi-scanner"

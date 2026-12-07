@@ -461,6 +461,10 @@ def main() -> None:
             except Exception as e:  # one bad market must not stop the others
                 print(f"[{group}] {s}: could not download ({e})")
 
+        if os.environ.get("EXPORT_DIR"):  # debugging: save the candles the scanner saw
+            out = Path(os.environ["EXPORT_DIR"]); out.mkdir(parents=True, exist_ok=True)
+            for s_, df_ in markets:
+                df_.to_csv(out / f"{s_}.csv")
         if kind == "closest":  # on request: ranked list + charts of the 3 nearest, nothing marked as sent
             rows = [(s, z, dist) for s, df in markets for z, dist in nearest(df)]
             text = closest_text(rows)
