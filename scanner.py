@@ -101,12 +101,18 @@ def telegram_chat_id(token: str) -> str:
     cid = os.environ.get("TELEGRAM_CHAT_ID")
     if cid:
         return cid
+    me = requests.get(f"https://api.telegram.org/bot{token}/getMe", timeout=30).json()
+    if not me.get("ok"):
+        sys.exit(f"Telegram refused TELEGRAM_TOKEN ({me.get('description')}). Re-copy the token from @BotFather.")
+    print(f"Telegram bot: @{me['result']['username']}")
     r = requests.get(f"https://api.telegram.org/bot{token}/getUpdates", timeout=30).json()
+    if not r.get("ok"):
+        sys.exit(f"Telegram getUpdates failed: {r.get('description')}")
     for upd in reversed(r.get("result", [])):
         msg = upd.get("message") or upd.get("channel_post")
         if msg:
             return str(msg["chat"]["id"])
-    sys.exit("No chat found: open Telegram and send your bot any message, then run again.")
+    sys.exit(f"No chat found: send @{me['result']['username']} a message in Telegram, then run again.")
 
 
 def send_photo(token: str, chat_id: str, caption: str, png: Path, silent: bool) -> None:
