@@ -217,3 +217,11 @@ def test_alert_text_is_short():
 def test_tiny_zone_under_0_8_avg_candle_ignored():
     # Otto, Dec 7 review: "too minor" zones (under 0.8x the average 4H candle) are not alerts
     assert d.MIN_ZONE_RATIO == 0.8
+
+
+def test_closest_list_sorted_by_distance():
+    import scanner
+    rows = [("EUR_USD", d.Zone(idx=1, time=None, direction="bearish", top=1.2, bottom=1.1, end_idx=1), 3.0),
+            ("GBP_USD", d.Zone(idx=1, time=None, direction="bullish", top=1.3, bottom=1.2, end_idx=1), 0.0)]
+    text = scanner.closest_text(rows)
+    assert text.index("GBPUSD") < text.index("EURUSD") and "price inside" in text

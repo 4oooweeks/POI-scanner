@@ -8,10 +8,10 @@ on:
   workflow_dispatch:       # "Run workflow" button for a manual scan
     inputs:
       kind:
-        description: "daily = full briefing now, 4h = new alerts only"
-        default: daily
+        description: "closest = zones nearest price now, daily = full briefing, 4h = new alerts only"
+        default: closest
         type: choice
-        options: [daily, 4h, review, probe]
+        options: [closest, daily, 4h, review, probe]
       group:
         description: "only this group (fx, indices, crypto); empty = all"
         default: ""

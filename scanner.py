@@ -274,6 +274,30 @@ def briefing(rows: list[tuple[str, d.Zone, str, float]]) -> str:
     return "\n".join(lines)
 
 
+def nearest(df: pd.DataFrame) -> list[tuple[d.Zone, float]]:
+    """Every live zone (untouched, >= 1 confluence) with its distance in average 4H candles, any distance."""
+    rng = d.avg_range(df)
+    last = float(df["close"].iloc[-1])
+    out = []
+    for z in d.detect(df):
+        if z.mitigated_idx is not None or z.score == 0 or z.end_idx + 2 >= len(df) - 1:
+            continue
+        dist = (last - z.top) if z.direction == "bullish" else (z.bottom - last)
+        out.append((z, max(dist, 0.0) / rng))
+    return out
+
+
+def closest_text(rows: list[tuple[str, d.Zone, float]], n: int = 10) -> str:
+    if not rows:
+        return "Closest POIs\nNo live zones."
+    lines = ["Closest POIs to price"]
+    for i, (sym, z, dist) in enumerate(sorted(rows, key=lambda r: r[2])[:n], 1):
+        side = "supply" if z.direction == "bearish" else "demand"
+        where = "price inside" if dist == 0 else f"{dist:.1f} candles away"
+        lines.append(f"{i}. {sym.replace('_', '')} {side} {fmt(z.bottom)}-{fmt(z.top)} · {where}")
+    return "\n".join(lines)
+
+
 # ---------- main ----------
 
 def scan(symbol: str, df: pd.DataFrame, state: dict, send) -> int:
@@ -304,7 +328,7 @@ def main() -> None:
     ap.add_argument("--csv", help="test on a TradingView CSV instead of live prices")
     ap.add_argument("--symbol", default="TEST")
     ap.add_argument("--dry-run", action="store_true", help="print alerts, send nothing, save nothing")
-    ap.add_argument("--kind", choices=["auto", "daily", "4h"], default="auto")
+    ap.add_argument("--kind", choices=["auto", "daily", "4h", "closest"], default="auto")
     ap.add_argument("--only", help="run one group only: fx, indices or crypto")
     a = ap.parse_args()
 
@@ -357,6 +381,15 @@ def main() -> None:
             except Exception as e:  # one bad market must not stop the others
                 print(f"[{group}] {s}: could not download ({e})")
 
+        if kind == "closest":  # on request: ranked list + charts of the 3 nearest, nothing marked as sent
+            rows = [(s, z, dist) for s, df in markets for z, dist in nearest(df)]
+            say(closest_text(rows))
+            frames = dict(markets)
+            for s, z, dist in sorted(rows, key=lambda r: r[2])[:3]:
+                png = chart(frames[s], z, s, Path(f"/tmp/closest_{s}_{z.idx}.png"))
+                send(f"{s.replace('_', '')} 4H POI", png)
+            print(f"[{group}] closest: {len(rows)} live zones listed")
+            continue
         if kind == "daily":
             try:
                 say(briefing([(s, z, k, dist) for s, df in markets for z, k, dist in d.alerts(df)]))
