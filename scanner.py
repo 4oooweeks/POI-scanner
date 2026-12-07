@@ -271,6 +271,10 @@ def scan(symbol: str, df: pd.DataFrame, state: dict, send) -> int:
         if key in state:
             continue
         text = caption(symbol, z, kind, dist, last)
+        top, bot = (z.range_top, z.range_bottom) if kind == "range" else (z.top, z.bottom)
+        print(f"ALERT,{symbol.replace('_', '')},{z.time:%Y-%m-%d %H:%M},"
+              f"{'demand' if z.direction == 'bullish' else 'supply'},{kind},{fmt(bot)},{fmt(top)},"
+              f"{'+'.join(z.confluences)},{dist:.1f}")
         png = chart(df, z, symbol, Path(f"/tmp/{symbol}_{z.idx}_{kind}.png"))
         send(text, png)
         state[key] = datetime.now(timezone.utc).isoformat(timespec="minutes")

@@ -11,7 +11,7 @@ on:
         description: "daily = full briefing now, 4h = new alerts only"
         default: daily
         type: choice
-        options: [daily, 4h]
+        options: [daily, 4h, review]
 
 permissions:
   contents: write          # to save state.json (which alerts were already sent)
@@ -29,7 +29,12 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: python -m pytest -q       # never scan with rules that break your approved examples
-      - run: python scanner.py --kind ${{ github.event.inputs.kind || 'auto' }}
+      - if: github.event.inputs.kind == 'review'   # list every live alert, send nothing
+        run: python scanner.py --kind daily --dry-run --only fx
+        env:
+          TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
+      - if: github.event.inputs.kind != 'review'
+        run: python scanner.py --kind ${{ github.event.inputs.kind || 'auto' }}
         env:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
           OANDA_TOKEN: ${{ secrets.OANDA_TOKEN }}
