@@ -373,6 +373,30 @@ def closest_text(rows: list[tuple[str, d.Zone, float]], n: int = 10) -> str:
     return "\n".join(lines)
 
 
+# With an OANDA token, FX and indices use OANDA itself: same prices as Otto's TradingView OANDA charts.
+OANDA_NAMES = {"GER40": "DE30_EUR", "US500": "SPX500_USD", "US100": "NAS100_USD", "US30": "US30_USD"}
+
+
+def fetch_market(symbol: str, group: str, calendar: str, td_key: str | None) -> pd.DataFrame:
+    oanda = os.environ.get("OANDA_TOKEN")
+    if oanda and group in ("fx", "indices"):
+        try:
+            return fetch_oanda(OANDA_NAMES.get(symbol, symbol), oanda)
+        except Exception as e:
+            print(f"[{group}] {symbol}: OANDA failed ({e}), using backup feed")
+    if symbol in DUKA:
+        try:
+            return fetch_dukascopy(symbol)
+        except Exception as e:
+            if symbol not in YAHOO or symbol == "GER40":  # cash DAX doesn't match CFD charts: no fallback
+                raise
+            print(f"[{group}] {symbol}: Dukascopy failed ({e}), using Yahoo futures")
+            return fetch_yahoo(symbol)
+    if symbol in YAHOO:
+        return fetch_yahoo(symbol)
+    return fetch_twelvedata(symbol, td_key, calendar)
+
+
 # ---------- main ----------
 
 def scan(symbol: str, df: pd.DataFrame, state: dict, send) -> int:
@@ -443,22 +467,12 @@ def main() -> None:
 
         markets = []
         for s in symbols:
-            if td_key and calls and s not in YAHOO and s not in DUKA:
+            uses_td = not (os.environ.get("OANDA_TOKEN") and group in ("fx", "indices")) and s not in YAHOO and s not in DUKA
+            if td_key and calls and uses_td:
                 time.sleep(8)  # free plan: 8 requests a minute
             calls += 1
             try:
-                if s in DUKA:
-                    try:
-                        df = fetch_dukascopy(s)
-                    except Exception as e:
-                        if s not in YAHOO or s == "GER40":  # cash DAX doesn't match CFD charts: no fallback
-                            raise
-                        print(f"[{group}] {s}: Dukascopy failed ({e}), using Yahoo futures")
-                        df = fetch_yahoo(s)
-                elif s in YAHOO:
-                    df = fetch_yahoo(s)
-                else:
-                    df = fetch_twelvedata(s, td_key, calendar) if td_key else fetch_oanda(s, os.environ["OANDA_TOKEN"])
+                df = fetch_market(s, group, calendar, td_key)
                 markets.append((s, df))
                 print(f"[{group}] {s}: {len(df)} candles, last {df.index[-1]}, close {df['close'].iloc[-1]}")
             except Exception as e:  # one bad market must not stop the others
