@@ -1,8 +1,35 @@
 # One market per line, written like EUR_USD. Lines starting with # are switched off.
+# Majors
 EUR_USD
 GBP_USD
-# Add once tested on gold and indices:
+USD_JPY
+USD_CHF
+USD_CAD
+AUD_USD
+NZD_USD
+# EUR crosses
+EUR_GBP
+EUR_JPY
+EUR_CHF
+EUR_CAD
+EUR_AUD
+EUR_NZD
+# GBP crosses
+GBP_JPY
+GBP_CHF
+GBP_CAD
+GBP_AUD
+GBP_NZD
+# Other crosses
+AUD_JPY
+AUD_CAD
+AUD_CHF
+AUD_NZD
+NZD_JPY
+NZD_CAD
+NZD_CHF
+CAD_JPY
+CAD_CHF
+CHF_JPY
+# Not yet tested with your rules:
 # XAU_USD
-# USD_CHF
-# DE30_EUR    # GER40
-# SPX500_USD  # US500
