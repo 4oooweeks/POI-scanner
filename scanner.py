@@ -120,19 +120,27 @@ DUKA = {"GER40": "DEUIDXEUR", "US500": "USA500IDXUSD", "US100": "USATECHIDXUSD",
 DUKA_DAYS = 130
 
 
+_DUKA_DEADLINE = [0.0]
+
+
 def _duka_get(path: str) -> bytes:
-    """One Dukascopy file (LZMA). Empty bytes when missing; gentle retries."""
-    for attempt in range(3):
+    """One Dukascopy file (LZMA). Empty bytes when missing. Gives up fast when the feed is down,
+    so a slow feed can never hold up the FX or crypto alerts."""
+    if time.time() > _DUKA_DEADLINE[0]:
+        raise RuntimeError("Dukascopy too slow, skipped this run")
+    for attempt in range(2):
         try:
-            r = requests.get(f"https://datafeed.dukascopy.com/datafeed/{path}", timeout=20,
+            r = requests.get(f"https://datafeed.dukascopy.com/datafeed/{path}", timeout=(5, 15),
                              headers={"User-Agent": "Mozilla/5.0"})
             if r.status_code == 200:
                 return r.content
             if r.status_code == 404:
                 return b""
+        except requests.ConnectTimeout:
+            raise RuntimeError("Dukascopy not reachable, skipped this run")
         except requests.RequestException:
             pass
-        time.sleep(2 * (attempt + 1))
+        time.sleep(1)
     return b""
 
 
@@ -152,6 +160,7 @@ def _duka_rows(blob: bytes, t0: pd.Timestamp, scale: int) -> list[tuple]:
 def fetch_dukascopy(symbol: str) -> pd.DataFrame:
     """Hourly candles: monthly files for past months, daily minute files for this month."""
     inst = DUKA[symbol]
+    _DUKA_DEADLINE[0] = time.time() + 120  # at most 2 minutes per market
     now = pd.Timestamp.now(tz="UTC")
     rows = []
     month0 = (now - pd.Timedelta(days=DUKA_DAYS)).replace(day=1).normalize()

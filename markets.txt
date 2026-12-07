@@ -1,6 +1,6 @@
 # One market per line, written like EUR_USD. Lines starting with # are switched off.
 # Each [group] sends to its own Telegram bot:
-#   [fx] and [indices] -> TELEGRAM_TOKEN (CFD POI scanner bot)   [crypto] -> TELEGRAM_TOKEN_CRYPTO
+#   [fx] and [crypto] -> TELEGRAM_TOKEN_CRYPTO
 
 [fx]
 EUR_USD
@@ -51,3 +51,5 @@ ADA_USD
 TRX_USD
 LINK_USD
 AVAX_USD
+
+[indices] -> TELEGRAM_TOKEN (CFD POI scanner bot)   
