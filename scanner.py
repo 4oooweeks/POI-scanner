@@ -98,6 +98,9 @@ def fetch_twelvedata(symbol: str, key: str, calendar: str = "ny") -> pd.DataFram
         raise RuntimeError(j.get("message", j))
     df = pd.DataFrame(j["values"])
     df.index = pd.to_datetime(df.pop("datetime")).dt.tz_localize("UTC")
+    if os.environ.get("EXPORT_DIR"):
+        Path(os.environ["EXPORT_DIR"]).mkdir(parents=True, exist_ok=True)
+        df.to_csv(Path(os.environ["EXPORT_DIR"]) / f"{symbol}_1h.csv")
     return to_4h(df[["open", "high", "low", "close"]].astype(float), calendar=calendar)
 
 
