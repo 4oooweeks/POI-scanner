@@ -38,7 +38,7 @@ CHF_JPY
 US500
 US100
 US30
-GER40
+# GER40     # off: cash DAX only (9:00-17:30), doesn't match 24h CFD charts
 
 [crypto]
 BTC_USD
