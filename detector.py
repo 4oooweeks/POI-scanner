@@ -1,0 +1,291 @@
+"""
+POI Scanner - Phase 2 detector.
+
+Finds 4H zones per Otto's spec v1:
+  - Zone   = candle C1 (wick to wick) of a standard 3-candle FVG.  REQUIRED.
+  - Confluences (need >= 1 to alert): sweep, chain, BOS.
+  - Zone is dead once any later candle touches it (mitigated).
+  - Alert when price is within PROXIMITY_CANDLES average 4H ranges of the zone.
+
+Input: a pandas DataFrame of 4H candles with columns open, high, low, close
+and a datetime index, oldest first.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import pandas as pd
+
+# ---- Settings (every number here is one Otto can change) ----
+PROXIMITY_CANDLES = 5      # alert distance, in average 4H candle ranges
+ATR_PERIOD = 14            # candles used for the average range
+LIQ_FRACTAL = 2            # candles each side that make a liquidity high/low (for sweeps)
+MIN_ZONE_RATIO = 0.5       # zones smaller than this x average 4H range are ignored
+CHAIN_TOLERANCE = 0.1      # "touch" for chains allows this x average range (feeds differ by a pip or two)
+SWEEP_WINDOW = 2
+RANGE_LOOKBACK = 3         # range zone reaches back to the last opposite swing within this many candles
+RANGE_MAX = 3.0            # a range zone taller than this x average range is not a base: keep refined only           # the sweep can be made by C1 or up to this many candles before it
+
+
+@dataclass
+class Zone:
+    idx: int                 # position of C1 (first candle of the move)
+    time: pd.Timestamp
+    direction: str           # "bullish" (demand) or "bearish" (supply)
+    top: float
+    bottom: float
+    end_idx: int = -1        # last C1 when several gaps form back to back
+    range_top: float = 0.0   # range zone (refined zone + the push into it)
+    range_bottom: float = 0.0
+    mitigated_idx: int | None = None
+    sweep: bool = False
+    chain: bool = False
+    bos: bool = False
+    notes: list[str] = field(default_factory=list)
+
+    @property
+    def confluences(self) -> list[str]:
+        return [n for n, ok in (("sweep", self.sweep), ("chain", self.chain), ("BOS", self.bos)) if ok]
+
+    @property
+    def score(self) -> int:
+        return len(self.confluences)
+
+
+# ---------- building blocks ----------
+
+def find_fvg_zones(df: pd.DataFrame) -> list[Zone]:
+    """Standard 3-candle FVG. Zone = C1's full range."""
+    h, l = df["high"].to_numpy(), df["low"].to_numpy()
+    zones = []
+    for i in range(len(df) - 2):
+        if l[i + 2] > h[i]:
+            zones.append(Zone(i, df.index[i], "bullish", h[i], l[i]))
+        elif h[i + 2] < l[i]:
+            zones.append(Zone(i, df.index[i], "bearish", h[i], l[i]))
+    return zones
+
+
+def merge_stacked(zones: list[Zone]) -> list[Zone]:
+    """Gaps formed back to back in one move become ONE zone, anchored on the first
+    candle of the move. Bearish: bottom = first C1 low, top = highest high of the run.
+    Bullish: top = first C1 high, bottom = lowest low of the run."""
+    out: list[Zone] = []
+    for z in zones:
+        z.end_idx = z.idx
+        prev = out[-1] if out else None
+        if prev and prev.direction == z.direction and z.idx == prev.end_idx + 1:
+            prev.end_idx = z.idx
+            if z.direction == "bearish":
+                prev.top = max(prev.top, z.top)
+            else:
+                prev.bottom = min(prev.bottom, z.bottom)
+        else:
+            out.append(z)
+    return out
+
+
+def add_edges(df: pd.DataFrame, zones: list[Zone], liq) -> None:
+    """Refined zone: its outer edge must be the trade's invalidation, so it also
+    covers the wick of the gap candle (e.g. a long lower wick on a big green candle).
+    Range zone: the refined zone plus the push into it, back to the last opposite
+    swing within RANGE_LOOKBACK candles (e.g. the two candles before the 19 Nov supply)."""
+    h, l = df["high"].to_numpy(), df["low"].to_numpy()
+    rng = (df["high"] - df["low"]).rolling(ATR_PERIOD, min_periods=1).mean().to_numpy()
+    for z in zones:
+        g = min(z.end_idx + 1, len(df) - 1)          # the candle that opens the gap
+        if z.direction == "bearish":
+            z.top = max(z.top, h[z.idx:g + 1].max())
+        else:
+            z.bottom = min(z.bottom, l[z.idx:g + 1].min())
+        z.range_top, z.range_bottom = z.top, z.bottom
+        want = "low" if z.direction == "bearish" else "high"
+        cands = [k for (k, s, _) in liq if s == want and z.idx - RANGE_LOOKBACK <= k < z.idx]
+        if cands:
+            k = cands[-1]
+            if z.direction == "bearish":
+                z.range_bottom = min(z.bottom, l[k:z.idx + 1].min())
+            else:
+                z.range_top = max(z.top, h[k:z.idx + 1].max())
+            if z.range_top - z.range_bottom > RANGE_MAX * rng[z.idx]:
+                z.range_top, z.range_bottom = z.top, z.bottom
+
+
+def drop_small(df: pd.DataFrame, zones: list[Zone]) -> list[Zone]:
+    rng = (df["high"] - df["low"]).rolling(ATR_PERIOD, min_periods=1).mean().to_numpy()
+    return [z for z in zones if (z.top - z.bottom) >= MIN_ZONE_RATIO * rng[z.idx]]
+
+
+def mark_mitigation(df: pd.DataFrame, zones: list[Zone]) -> None:
+    """A zone is mitigated by the first candle after C3 that touches it."""
+    h, l = df["high"].to_numpy(), df["low"].to_numpy()
+    for z in zones:
+        for j in range(z.end_idx + 3, len(df)):
+            if l[j] <= z.top and h[j] >= z.bottom:
+                z.mitigated_idx = j
+                break
+
+
+def structure_swings(df: pd.DataFrame) -> list[tuple[int, int, str, float]]:
+    """
+    Body-close fractal structure (proposed rule, awaiting Otto's confirmation).
+
+    Up-leg: the highest candle so far is the candidate swing high. It is confirmed
+    once a later candle's BODY closes below that candle's LOW. Down-leg mirrors it.
+    Returns (swing_idx, confirmed_idx, "high"/"low", price).
+    """
+    h, l, c = df["high"].to_numpy(), df["low"].to_numpy(), df["close"].to_numpy()
+    swings = []
+    looking_for = "high"
+    ext = 0  # index of current extreme candle
+    for j in range(1, len(df)):
+        if looking_for == "high":
+            if h[j] >= h[ext]:
+                ext = j
+            elif c[j] < l[ext]:
+                swings.append((ext, j, "high", h[ext]))
+                looking_for, ext = "low", j
+        else:
+            if l[j] <= l[ext]:
+                ext = j
+            elif c[j] > h[ext]:
+                swings.append((ext, j, "low", l[ext]))
+                looking_for, ext = "high", j
+    return swings
+
+
+def liquidity_levels(df: pd.DataFrame, n: int = LIQ_FRACTAL) -> list[tuple[int, str, float]]:
+    """Simple n-left / n-right fractal highs and lows = resting liquidity."""
+    h, l = df["high"].to_numpy(), df["low"].to_numpy()
+    out = []
+    for i in range(n, len(df) - n):
+        win_h, win_l = h[i - n:i + n + 1], l[i - n:i + n + 1]
+        if h[i] == win_h.max():
+            out.append((i, "high", h[i]))
+        if l[i] == win_l.min():
+            out.append((i, "low", l[i]))
+    return out
+
+
+# ---------- confluences ----------
+
+def mark_sweeps(df: pd.DataFrame, zones: list[Zone], liq) -> None:
+    """Bearish zone: C1 (or one of the SWEEP_WINDOW candles leading into it) trades
+    above a liquidity high that was still untaken before that run-up. A body close
+    beyond still counts, because the FVG move proves the reversal.
+    Bullish mirrors with lows."""
+    h, l = df["high"].to_numpy(), df["low"].to_numpy()
+    for z in zones:
+        i = z.idx
+        w = max(0, i - SWEEP_WINDOW)
+        side = "high" if z.direction == "bearish" else "low"
+        for (k, s, price) in reversed(liq):
+            # level must be confirmed (n candles to its right) before C1, and older than the run-up
+            if s != side or k + LIQ_FRACTAL >= i or k >= w:
+                continue
+            between = slice(k + 1, w)
+            if side == "high":
+                untaken = h[between].max(initial=-1e18) < price
+                if untaken and h[w:z.end_idx + 1].max() > price:
+                    z.sweep = True
+                    z.notes.append(f"swept high {price:.5f} from {df.index[k]:%Y-%m-%d %H:%M}")
+                    break
+            else:
+                untaken = l[between].min(initial=1e18) > price
+                if untaken and l[w:z.end_idx + 1].min() < price:
+                    z.sweep = True
+                    z.notes.append(f"swept low {price:.5f} from {df.index[k]:%Y-%m-%d %H:%M}")
+                    break
+
+
+def mark_bos(df: pd.DataFrame, zones: list[Zone], swings) -> None:
+    """Bearish zone: after C1, before the zone is mitigated, a 4H body closes
+    below the last confirmed swing low known at C1. Bullish mirrors."""
+    c = df["close"].to_numpy()
+    for z in zones:
+        want = "low" if z.direction == "bearish" else "high"
+        known = [s for s in swings if s[2] == want and s[1] <= z.idx]
+        if not known:
+            continue
+        level = known[-1][3]
+        end = z.mitigated_idx if z.mitigated_idx is not None else len(df)
+        for j in range(z.idx + 1, end):
+            if (z.direction == "bearish" and c[j] < level) or (z.direction == "bullish" and c[j] > level):
+                z.bos = True
+                z.notes.append(f"BOS close {c[j]:.5f} past {level:.5f} at {df.index[j]:%Y-%m-%d %H:%M}")
+                break
+
+
+def mark_chains(df: pd.DataFrame, zones: list[Zone], swings) -> None:
+    """New zone forms where price pulled back into an earlier same-direction zone
+    (any age): during the pullback that built the new zone (from the last swing
+    extreme up to the new zone's C2) price reached the old zone, and the two zones
+    touch or overlap. Both "reach" and "touch" allow CHAIN_TOLERANCE x avg range."""
+    h, l = df["high"].to_numpy(), df["low"].to_numpy()
+    rng = (df["high"] - df["low"]).rolling(ATR_PERIOD, min_periods=1).mean().to_numpy()
+    for z in zones:
+        tol = CHAIN_TOLERANCE * rng[z.idx]
+        start_side = "low" if z.direction == "bearish" else "high"
+        starts = [sw[0] for sw in swings if sw[2] == start_side and sw[0] < z.idx]
+        a = starts[-1] if starts else 0
+        b = min(z.end_idx + 2, len(df))
+        for old in zones:
+            if old is z or old.direction != z.direction or old.idx >= z.idx:
+                continue
+            # old zone must still have been live when the pullback started
+            if old.mitigated_idx is not None and old.mitigated_idx < a:
+                continue
+            if z.direction == "bearish":
+                reached = h[a:b].max() >= old.bottom - tol
+            else:
+                reached = l[a:b].min() <= old.top + tol
+            touching = z.bottom <= old.top + tol and z.top >= old.bottom - tol
+            if reached and touching:
+                z.chain = True
+                z.notes.append(f"chains with zone from {old.time:%Y-%m-%d %H:%M}")
+                break
+
+
+# ---------- main entry points ----------
+
+def detect(df: pd.DataFrame) -> list[Zone]:
+    df = df[["open", "high", "low", "close"]].astype(float)
+    liq = liquidity_levels(df)
+    zones = merge_stacked(find_fvg_zones(df))
+    add_edges(df, zones, liq)
+    zones = drop_small(df, zones)
+    mark_mitigation(df, zones)
+    mark_sweeps(df, zones, liq)
+    swings = structure_swings(df)
+    mark_bos(df, zones, swings)
+    mark_chains(df, zones, swings)
+    return zones
+
+
+def avg_range(df: pd.DataFrame, period: int = ATR_PERIOD) -> float:
+    return float((df["high"] - df["low"]).tail(period).mean())
+
+
+def alerts(df: pd.DataFrame, zones: list[Zone] | None = None) -> list[tuple[Zone, str, float]]:
+    """Live zones (refined zone not yet touched) with >= 1 confluence.
+    Two separate alerts per zone, each when price is within PROXIMITY_CANDLES average
+    4H ranges of that zone's near edge:
+      "range"   - the range zone (earliest warning)
+      "refined" - the refined zone
+    When a zone has no separate range (range == refined) only "refined" is sent.
+    Returns (zone, kind, distance in average candles; 0 = already inside)."""
+    zones = detect(df) if zones is None else zones
+    rng = avg_range(df)
+    last = float(df["close"].iloc[-1])
+    out = []
+    for z in zones:
+        if z.mitigated_idx is not None or z.score == 0 or z.end_idx + 2 >= len(df) - 1:
+            continue
+        edges = [("refined", z.top, z.bottom)]
+        if (z.range_top, z.range_bottom) != (z.top, z.bottom):
+            edges.insert(0, ("range", z.range_top, z.range_bottom))
+        for kind, top, bottom in edges:
+            dist = (last - top) if z.direction == "bullish" else (bottom - last)
+            if dist <= PROXIMITY_CANDLES * rng:   # negative = already inside
+                out.append((z, kind, max(dist, 0.0) / rng))
+    return out

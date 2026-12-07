@@ -1,0 +1,8 @@
+# One OANDA instrument per line. Lines starting with # are switched off.
+EUR_USD
+GBP_USD
+# Add once tested on gold and indices:
+# XAU_USD
+# USD_CHF
+# DE30_EUR    # GER40
+# SPX500_USD  # US500

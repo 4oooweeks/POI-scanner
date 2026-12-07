@@ -1,0 +1,173 @@
+"""Hand-built candle scenarios that check each rule. Run: python -m pytest -q"""
+import pandas as pd
+
+import detector as d
+
+
+def make(rows):
+    idx = pd.date_range("2026-11-02 01:00", periods=len(rows), freq="4h")
+    return pd.DataFrame(rows, columns=["open", "high", "low", "close"], index=idx)
+
+
+# Bearish story: swing low at 1.0950, liquidity high 1.1010, C1 sweeps it,
+# C2 dumps, C3 leaves a gap, a close breaks the swing low, price drifts back up.
+BEAR = [
+    (1.0980, 1.0995, 1.0970, 1.0990),
+    (1.0990, 1.1005, 1.0985, 1.1000),
+    (1.1000, 1.1010, 1.0990, 1.0995),  # 2: liquidity high 1.1010
+    (1.0995, 1.1000, 1.0960, 1.0965),
+    (1.0965, 1.0970, 1.0950, 1.0955),  # 4: low 1.0950
+    (1.0955, 1.0985, 1.0952, 1.0980),
+    (1.0980, 1.0998, 1.0975, 1.0995),  # 6: body closes above candle 4 high -> swing low confirmed
+    (1.0995, 1.1020, 1.0990, 1.1000),  # 7: C1 sweeps 1.1010
+    (1.1000, 1.1002, 1.0940, 1.0945),  # 8: C2
+    (1.0945, 1.0985, 1.0930, 1.0935),  # 9: C3 high 1.0985 < C1 low 1.0990 -> FVG; close < 1.0950 -> BOS
+    (1.0935, 1.0940, 1.0900, 1.0910),
+    (1.0910, 1.0930, 1.0905, 1.0925),
+    (1.0925, 1.0950, 1.0920, 1.0945),
+    (1.0945, 1.0960, 1.0940, 1.0955),  # last close 1.0955, 35 pips under the zone
+]
+
+
+def bear_zone(zones):
+    return next(z for z in zones if z.direction == "bearish" and z.idx == 7)
+
+
+def test_fvg_zone_is_c1():
+    z = bear_zone(d.detect(make(BEAR)))
+    assert (z.top, z.bottom) == (1.1020, 1.0990)
+
+
+def test_sweep_and_bos():
+    z = bear_zone(d.detect(make(BEAR)))
+    assert z.sweep and z.bos  # chain is also true: candle 2 is an earlier supply zone it taps
+    assert z.mitigated_idx is None
+
+
+def test_alert_in_range():
+    hits = d.alerts(make(BEAR))
+    assert any(z.idx == 7 and k == "refined" for z, k, _ in hits)
+
+
+def test_mitigation_kills_zone():
+    rows = BEAR + [(1.0955, 1.0992, 1.0950, 1.0960)]  # wick touches 1.0990
+    df = make(rows)
+    z = bear_zone(d.detect(df))
+    assert z.mitigated_idx == len(rows) - 1
+    assert not any(a.idx == 7 for a, _, _ in d.alerts(df))
+
+
+def test_no_alert_without_confluence():
+    # Same gap but no sweep, no BOS possible, no older zone.
+    rows = [
+        (1.1000, 1.1010, 1.0995, 1.1005),
+        (1.1005, 1.1008, 1.1000, 1.1002),
+        (1.1002, 1.1004, 1.0990, 1.0992),  # C1
+        (1.0992, 1.0993, 1.0950, 1.0955),  # C2
+        (1.0955, 1.0980, 1.0945, 1.0960),  # C3
+        (1.0960, 1.0975, 1.0955, 1.0970),
+    ]
+    zones = d.detect(make(rows))
+    z = next(z for z in zones if z.idx <= 2 <= z.end_idx)  # candles 1 and 2 merge into one zone
+    assert z.score == 0
+    assert d.alerts(make(rows)) == []
+
+
+def test_chain():
+    # Old supply zone, price taps it, new supply zone forms overlapping it.
+    rows = [
+        (1.1000, 1.1010, 1.0995, 1.1005),
+        (1.1005, 1.1030, 1.1000, 1.1020),  # 1: old C1 (1.1000-1.1030)
+        (1.1020, 1.1022, 1.0960, 1.0965),
+        (1.0965, 1.0990, 1.0950, 1.0960),  # 3: gap 1.0990 < 1.1000
+        (1.0960, 1.0980, 1.0955, 1.0975),
+        (1.0975, 1.1005, 1.0970, 1.1000),  # 5: taps old zone; new C1 (1.0970-1.1005)
+        (1.1000, 1.1001, 1.0930, 1.0935),
+        (1.0935, 1.0960, 1.0920, 1.0925),  # 7: gap 1.0960 < 1.0970
+        (1.0925, 1.0940, 1.0915, 1.0930),
+    ]
+    zones = d.detect(make(rows))
+    new = next(z for z in zones if z.idx == 5 and z.direction == "bearish")
+    assert new.chain
+
+
+def test_stacked_gaps_merge_into_first_candle():
+    # Otto's 24 Nov EURUSD example: base candle 21:00, then 01:00, both start gaps.
+    rows = [
+        (1.0905, 1.0915, 1.0900, 1.0912),
+        (1.0915, 1.0921, 1.0897, 1.0915),
+        (1.0915, 1.0917, 1.0906, 1.0908),  # 2: first C1 (bearish candle before the move)
+        (1.0908, 1.0937, 1.0896, 1.0934),  # 3: second C1, lowest wick
+        (1.0934, 1.0969, 1.0928, 1.0965),
+        (1.0965, 1.0980, 1.0958, 1.0973),
+        (1.0973, 1.0975, 1.0963, 1.0965),
+    ]
+    zones = d.detect(make(rows))
+    z = next(z for z in zones if z.direction == "bullish")
+    assert (z.idx, z.end_idx) == (2, 3)
+    assert (z.top, z.bottom) == (1.0917, 1.0896)
+
+
+def test_tiny_zone_ignored():
+    rows = [(1.10, 1.1030, 1.0990, 1.1000)] * 5 + [
+        (1.1000, 1.1002, 1.0999, 1.1000),  # 5: 3-pip candle, average is ~40 pips
+        (1.1000, 1.1001, 1.0960, 1.0965),
+        (1.0965, 1.0990, 1.0950, 1.0960),
+        (1.0960, 1.0975, 1.0955, 1.0970),
+    ]
+    zones = d.detect(make(rows))
+    assert not any(z.idx == 5 for z in zones)
+
+
+def test_refined_covers_gap_candle_wick_and_range_covers_push():
+    # Otto's 25 Nov GBPUSD demand: the big green gap candle wicks below C1, so the
+    # refined bottom moves down to that wick; the range zone adds the push into it.
+    rows = [
+        (1.3080, 1.3085, 1.3050, 1.3082),
+        (1.3082, 1.3088, 1.3055, 1.3086),
+        (1.3086, 1.3089, 1.3080, 1.3084),  # 2: swing high 1.3089
+        (1.3084, 1.3086, 1.3062, 1.3064),
+        (1.3064, 1.3066, 1.3056, 1.3057),
+        (1.3057, 1.3070, 1.3054, 1.3062),  # 5: C1
+        (1.3062, 1.3101, 1.3046, 1.3098),  # 6: gap candle, lower wick 1.3046
+        (1.3098, 1.3109, 1.3092, 1.3105),  # 7: C3 low 1.3092 > C1 high 1.3070
+        (1.3105, 1.3110, 1.3095, 1.3100),
+    ]
+    zones = d.detect(make(rows))
+    z = next(z for z in zones if z.direction == "bullish" and z.idx == 5)
+    assert (z.bottom, z.top) == (1.3046, 1.3070)
+    assert z.range_top == 1.3089  # back to the swing high the push started from
+
+
+def test_two_alerts_range_and_refined():
+    hits = d.alerts(make(BEAR))
+    kinds = {k for z, k, _ in hits if z.idx == 7}
+    assert kinds == {"range", "refined"}
+
+
+def test_scanner_sends_each_alert_once(tmp_path):
+    import scanner
+    sent = []
+    state = {}
+    df = make(BEAR)
+    scanner.scan("EUR_USD", df, state, lambda text, png: sent.append(text))
+    first = len(sent)
+    scanner.scan("EUR_USD", df, state, lambda text, png: sent.append(text))
+    assert first >= 1 and len(sent) == first
+
+
+def test_run_kind_follows_new_york_closes():
+    from datetime import datetime, timezone
+    import scanner
+    assert scanner.run_kind(datetime(2026, 12, 7, 22, 5, tzinfo=timezone.utc)) == "daily"  # 17:05 NY winter
+    assert scanner.run_kind(datetime(2026, 7, 7, 21, 5, tzinfo=timezone.utc)) == "daily"   # 17:05 NY summer
+    assert scanner.run_kind(datetime(2026, 12, 7, 2, 5, tzinfo=timezone.utc)) == "4h"      # 21:05 NY
+    assert scanner.run_kind(datetime(2026, 12, 7, 1, 5, tzinfo=timezone.utc)) is None     # 20:05 NY
+
+
+def test_no_runs_over_the_weekend():
+    from datetime import datetime, timezone
+    import scanner
+    assert scanner.run_kind(datetime(2026, 12, 5, 22, 5, tzinfo=timezone.utc)) is None    # Sat 17:05 NY
+    assert scanner.run_kind(datetime(2026, 12, 7, 2, 5, tzinfo=timezone.utc)) == "4h"      # Sun 21:05 NY
+    assert scanner.run_kind(datetime(2026, 12, 4, 22, 5, tzinfo=timezone.utc)) == "daily"  # Fri 17:05 NY
