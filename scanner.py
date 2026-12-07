@@ -68,6 +68,9 @@ def to_4h(h1: pd.DataFrame, now: pd.Timestamp | None = None) -> pd.DataFrame:
     New York wall-clock bins 17-21, 21-01, 01-05, 05-09, 09-13, 13-17. Unfinished last candle dropped."""
     ny = h1.index.tz_convert("America/New_York").tz_localize(None)  # wall clock handles summer/winter time
     h1 = h1.set_axis(ny)
+    # FX is closed Fri 17:00 to Sun 17:00 New York: drop any stray weekend ticks so candles match TradingView
+    wd, hr = h1.index.dayofweek, h1.index.hour
+    h1 = h1[~((wd == 5) | ((wd == 4) & (hr >= 17)) | ((wd == 6) & (hr < 17)))]
     out = h1.resample("4h", offset="1h").agg(
         {"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
     now = (now or pd.Timestamp.now(tz="America/New_York")).tz_convert("America/New_York").tz_localize(None)
