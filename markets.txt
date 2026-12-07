@@ -34,11 +34,11 @@ CHF_JPY
 # XAU_USD   # gold: not yet tested with your rules
 
 [indices]
-# Prices from Yahoo: futures ES (US500), NQ (US100), YM (US30); cash DAX for GER40 (day session only)
+# Prices from Dukascopy index CFDs (nearly 24h, like your broker's charts)
 US500
 US100
 US30
-# GER40     # off: cash DAX only (9:00-17:30), doesn't match 24h CFD charts
+GER40
 
 [crypto]
 BTC_USD

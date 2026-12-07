@@ -115,6 +115,45 @@ def fetch_yahoo(symbol: str) -> pd.DataFrame:
     return to_4h(h1, calendar="ny")
 
 
+# Index CFDs from Dukascopy's free datafeed: ~23h a day like your broker's CFDs.
+DUKA = {"GER40": "DEUIDXEUR", "US500": "USA500IDXUSD", "US100": "USATECHIDXUSD", "US30": "USA30IDXUSD"}
+DUKA_DAYS = 130
+
+
+def _duka_day(inst: str, day) -> list[tuple]:
+    import lzma, struct
+    url = (f"https://datafeed.dukascopy.com/datafeed/{inst}/{day.year}/{day.month - 1:02d}/"
+           f"{day.day:02d}/BID_candles_min_1.bi5")
+    for _ in range(3):
+        r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
+        if r.status_code == 200:
+            break
+        time.sleep(1)
+    if r.status_code != 200 or not r.content:
+        return []
+    raw = lzma.decompress(r.content)
+    t0 = pd.Timestamp(day.year, day.month, day.day, tz="UTC")
+    out = []
+    for i in range(0, len(raw), 24):
+        sec, o, c, lo, hi, vol = struct.unpack(">5if", raw[i:i + 24])
+        if vol > 0:  # no volume = market closed, skip the flat filler candles
+            out.append((t0 + pd.Timedelta(seconds=sec), o / 1000, hi / 1000, lo / 1000, c / 1000))
+    return out
+
+
+def fetch_dukascopy(symbol: str) -> pd.DataFrame:
+    from concurrent.futures import ThreadPoolExecutor
+    today = pd.Timestamp.now(tz="UTC").normalize()
+    days = [today - pd.Timedelta(days=k) for k in range(DUKA_DAYS, -1, -1)]
+    with ThreadPoolExecutor(8) as ex:
+        rows = [r for day in ex.map(lambda dd: _duka_day(DUKA[symbol], dd), days) for r in day]
+    if not rows:
+        raise RuntimeError("Dukascopy returned no data")
+    m1 = pd.DataFrame(rows, columns=["time", "open", "high", "low", "close"]).set_index("time").sort_index()
+    h1 = m1.resample("1h").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    return to_4h(h1, calendar="ny")
+
+
 def load_csv(path: str) -> pd.DataFrame:
     import run
     return run.load(path)
@@ -368,11 +407,13 @@ def main() -> None:
 
         markets = []
         for s in symbols:
-            if td_key and calls and s not in YAHOO:
+            if td_key and calls and s not in YAHOO and s not in DUKA:
                 time.sleep(8)  # free plan: 8 requests a minute
             calls += 1
             try:
-                if s in YAHOO:
+                if s in DUKA:
+                    df = fetch_dukascopy(s)
+                elif s in YAHOO:
                     df = fetch_yahoo(s)
                 else:
                     df = fetch_twelvedata(s, td_key, calendar) if td_key else fetch_oanda(s, os.environ["OANDA_TOKEN"])
