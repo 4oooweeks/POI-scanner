@@ -1,6 +1,7 @@
 # One market per line, written like EUR_USD. Lines starting with # are switched off.
 # Each [group] sends to its own Telegram bot:
-#   [fx] and [crypto] -> TELEGRAM_TOKEN_CRYPTO
+#   fx and indices -> TELEGRAM_TOKEN (CFD POI scanner bot), crypto -> TELEGRAM_TOKEN_CRYPTO
+# Groups run top to bottom; indices last so a slow index feed never delays the others.
 
 [fx]
 EUR_USD
@@ -33,13 +34,6 @@ CAD_CHF
 CHF_JPY
 # XAU_USD   # gold: not yet tested with your rules
 
-[indices]
-# Prices from Dukascopy index CFDs (nearly 24h, like your broker's charts)
-US500
-US100
-US30
-GER40
-
 [crypto]
 BTC_USD
 ETH_USD
@@ -52,4 +46,9 @@ TRX_USD
 LINK_USD
 AVAX_USD
 
-[indices] -> TELEGRAM_TOKEN (CFD POI scanner bot)   
+[indices]
+# Prices from Dukascopy index CFDs (nearly 24h, like your broker's charts)
+US500
+US100
+US30
+GER40
