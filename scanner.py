@@ -120,37 +120,61 @@ DUKA = {"GER40": "DEUIDXEUR", "US500": "USA500IDXUSD", "US100": "USATECHIDXUSD",
 DUKA_DAYS = 130
 
 
-def _duka_day(inst: str, day) -> list[tuple]:
+def _duka_get(path: str) -> bytes:
+    """One Dukascopy file (LZMA). Empty bytes when missing; gentle retries."""
+    for attempt in range(3):
+        try:
+            r = requests.get(f"https://datafeed.dukascopy.com/datafeed/{path}", timeout=20,
+                             headers={"User-Agent": "Mozilla/5.0"})
+            if r.status_code == 200:
+                return r.content
+            if r.status_code == 404:
+                return b""
+        except requests.RequestException:
+            pass
+        time.sleep(2 * (attempt + 1))
+    return b""
+
+
+def _duka_rows(blob: bytes, t0: pd.Timestamp, scale: int) -> list[tuple]:
     import lzma, struct
-    url = (f"https://datafeed.dukascopy.com/datafeed/{inst}/{day.year}/{day.month - 1:02d}/"
-           f"{day.day:02d}/BID_candles_min_1.bi5")
-    for _ in range(3):
-        r = requests.get(url, timeout=30, headers={"User-Agent": "Mozilla/5.0"})
-        if r.status_code == 200:
-            break
-        time.sleep(1)
-    if r.status_code != 200 or not r.content:
+    if not blob:
         return []
-    raw = lzma.decompress(r.content)
-    t0 = pd.Timestamp(day.year, day.month, day.day, tz="UTC")
+    raw = lzma.decompress(blob)
     out = []
     for i in range(0, len(raw), 24):
         sec, o, c, lo, hi, vol = struct.unpack(">5if", raw[i:i + 24])
         if vol > 0:  # no volume = market closed, skip the flat filler candles
-            out.append((t0 + pd.Timedelta(seconds=sec), o / 1000, hi / 1000, lo / 1000, c / 1000))
+            out.append((t0 + pd.Timedelta(seconds=sec), o / scale, hi / scale, lo / scale, c / scale))
     return out
 
 
 def fetch_dukascopy(symbol: str) -> pd.DataFrame:
-    from concurrent.futures import ThreadPoolExecutor
-    today = pd.Timestamp.now(tz="UTC").normalize()
-    days = [today - pd.Timedelta(days=k) for k in range(DUKA_DAYS, -1, -1)]
-    with ThreadPoolExecutor(8) as ex:
-        rows = [r for day in ex.map(lambda dd: _duka_day(DUKA[symbol], dd), days) for r in day]
+    """Hourly candles: monthly files for past months, daily minute files for this month."""
+    inst = DUKA[symbol]
+    now = pd.Timestamp.now(tz="UTC")
+    rows = []
+    month0 = (now - pd.Timedelta(days=DUKA_DAYS)).replace(day=1).normalize()
+    m = month0
+    this_month = now.replace(day=1).normalize()
+    while m < this_month:
+        blob = _duka_get(f"{inst}/{m.year}/{m.month - 1:02d}/BID_candles_hour_1.bi5")
+        if blob:
+            rows += _duka_rows(blob, m, 1000)
+        else:  # monthly file not ready: fall back to that month's daily files
+            d0 = m
+            while d0.month == m.month:
+                rows += _duka_rows(_duka_get(f"{inst}/{d0.year}/{d0.month - 1:02d}/{d0.day:02d}/BID_candles_min_1.bi5"), d0, 1000)
+                d0 += pd.Timedelta(days=1)
+        m = (m + pd.Timedelta(days=32)).replace(day=1)
+    d0 = this_month
+    while d0 <= now:
+        rows += _duka_rows(_duka_get(f"{inst}/{d0.year}/{d0.month - 1:02d}/{d0.day:02d}/BID_candles_min_1.bi5"), d0, 1000)
+        d0 += pd.Timedelta(days=1)
     if not rows:
         raise RuntimeError("Dukascopy returned no data")
-    m1 = pd.DataFrame(rows, columns=["time", "open", "high", "low", "close"]).set_index("time").sort_index()
-    h1 = m1.resample("1h").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    df = pd.DataFrame(rows, columns=["time", "open", "high", "low", "close"]).set_index("time").sort_index()
+    h1 = df.resample("1h").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
     return to_4h(h1, calendar="ny")
 
 
