@@ -129,16 +129,25 @@ def telegram_chat_id(token: str) -> str:
 def send_photo(token: str, chat_id: str, caption: str, png: Path, silent: bool) -> None:
     with open(png, "rb") as f:
         r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto",
-                          data={"chat_id": chat_id, "caption": caption, "parse_mode": "HTML",
-                                "disable_notification": silent},
+                          data={"chat_id": chat_id, "caption": caption, "disable_notification": silent},
                           files={"photo": f}, timeout=60)
-    r.raise_for_status()
+    if not r.ok:
+        raise RuntimeError(f"Telegram sendPhoto failed: {r.text}")
 
 
 def send_text(token: str, chat_id: str, text: str) -> None:
-    r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                      data={"chat_id": chat_id, "text": text, "parse_mode": "HTML"}, timeout=60)
-    r.raise_for_status()
+    chunks, cur = [], ""
+    for line in text.splitlines():  # Telegram limit is 4096 characters per message
+        if len(cur) + len(line) + 1 > 4000:
+            chunks.append(cur)
+            cur = ""
+        cur += line + "\n"
+    chunks.append(cur)
+    for c in filter(str.strip, chunks):
+        r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                          data={"chat_id": chat_id, "text": c}, timeout=60)
+        if not r.ok:
+            raise RuntimeError(f"Telegram sendMessage failed: {r.text}")
 
 
 # ---------- alert text + chart ----------
@@ -156,7 +165,7 @@ NEON = mpf.make_mpf_style(
     marketcolors=mpf.make_marketcolors(up="#00ffa3", down="#ff2e88", edge="inherit",
                                        wick={"up": "#00ffa3", "down": "#ff2e88"}),
     facecolor="#0a0e1a", figcolor="#0a0e1a", edgecolor="#1f2a44",
-    gridcolor="#1a2238", gridstyle=":",
+    gridstyle="",
     rc={"axes.labelcolor": "#8fa3c7", "xtick.color": "#8fa3c7", "ytick.color": "#8fa3c7",
         "text.color": "#e6f1ff", "font.size": 10},
 )
@@ -171,7 +180,7 @@ def chart(df: pd.DataFrame, z: d.Zone, symbol: str, out: Path) -> Path:
     fills = [dict(y1=z.range_bottom, y2=z.range_top, where=where, alpha=0.10, color=col),
              dict(y1=z.bottom, y2=z.top, where=where, alpha=0.30, color=col)]
     mpf.plot(view, type="candle", style=NEON, fill_between=fills, figsize=(12, 6),
-             title=f"{symbol.replace('_', '')} 4H  POI  {z.time:%d %b %H:%M}", ylabel="",
+             title=symbol.replace("_", ""), ylabel="", axisoff=True,
              savefig=dict(fname=out, dpi=110, bbox_inches="tight", facecolor="#0a0e1a"))
     return out
 
@@ -325,7 +334,10 @@ def main() -> None:
                 print(f"[{group}] {s}: could not download ({e})")
 
         if kind == "daily":
-            say(briefing([(s, z, k, dist) for s, df in markets for z, k, dist in d.alerts(df)]))
+            try:
+                say(briefing([(s, z, k, dist) for s, df in markets for z, k, dist in d.alerts(df)]))
+            except Exception as e:  # a failed briefing must not stop the alerts
+                print(f"[{group}] briefing not sent: {e}")
         total = sum(scan(s, df, state, send) for s, df in markets)
         print(f"[{group}] {kind} run: {len(markets)} markets scanned, {total} new alerts")
     if not a.dry_run:
