@@ -102,7 +102,8 @@ def fetch_twelvedata(symbol: str, key: str, calendar: str = "ny") -> pd.DataFram
 
 
 # Indices: Twelve Data's free plan has none, so use Yahoo futures (trade ~23h like CFDs).
-YAHOO = {"US500": "ES=F", "US100": "NQ=F", "US30": "YM=F"}
+# GER40: no free 24h feed, so the cash DAX (09:00-17:30 Frankfurt) is used; overnight moves show as gaps.
+YAHOO = {"US500": "ES=F", "US100": "NQ=F", "US30": "YM=F", "GER40": "^GDAXI"}
 
 
 def fetch_yahoo(symbol: str) -> pd.DataFrame:

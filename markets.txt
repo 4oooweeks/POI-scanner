@@ -34,11 +34,11 @@ CHF_JPY
 # XAU_USD   # gold: not yet tested with your rules
 
 [indices]
-# Prices from Yahoo futures: ES (US500), NQ (US100), YM (US30)
+# Prices from Yahoo: futures ES (US500), NQ (US100), YM (US30); cash DAX for GER40 (day session only)
 US500
 US100
 US30
-# GER40 off: no free 24h DAX feed yet
+GER40
 
 [crypto]
 BTC_USD
