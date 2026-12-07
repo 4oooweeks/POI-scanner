@@ -445,7 +445,13 @@ def main() -> None:
             calls += 1
             try:
                 if s in DUKA:
-                    df = fetch_dukascopy(s)
+                    try:
+                        df = fetch_dukascopy(s)
+                    except Exception as e:
+                        if s not in YAHOO or s == "GER40":  # cash DAX doesn't match CFD charts: no fallback
+                            raise
+                        print(f"[{group}] {s}: Dukascopy failed ({e}), using Yahoo futures")
+                        df = fetch_yahoo(s)
                 elif s in YAHOO:
                     df = fetch_yahoo(s)
                 else:
