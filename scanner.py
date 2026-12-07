@@ -383,9 +383,16 @@ def main() -> None:
 
         if kind == "closest":  # on request: ranked list + charts of the 3 nearest, nothing marked as sent
             rows = [(s, z, dist) for s, df in markets for z, dist in nearest(df)]
-            say(closest_text(rows))
+            text = closest_text(rows)
+            print(text)
+            say(text)
             frames = dict(markets)
-            for s, z, dist in sorted(rows, key=lambda r: r[2])[:3]:
+            ranked = sorted(rows, key=lambda r: r[2])
+            if len(markets) <= 5:  # small group (indices): nearest zone of EVERY market
+                pick = [next(r for r in ranked if r[0] == m) for m, _ in markets if any(r[0] == m for r in ranked)]
+            else:
+                pick = ranked[:3]
+            for s, z, dist in pick:
                 png = chart(frames[s], z, s, Path(f"/tmp/closest_{s}_{z.idx}.png"))
                 send(f"{s.replace('_', '')} 4H POI", png)
             print(f"[{group}] closest: {len(rows)} live zones listed")
