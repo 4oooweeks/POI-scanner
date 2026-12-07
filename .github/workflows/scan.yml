@@ -53,6 +53,7 @@ jobs:
           TELEGRAM_TOKEN_CRYPTO: ${{ secrets.TELEGRAM_TOKEN_CRYPTO }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: Save alert memory
+        if: github.event.inputs.kind != 'review'
         run: |
           git config user.name "poi-scanner"
           git config user.email "poi-scanner@users.noreply.github.com"
