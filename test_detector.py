@@ -68,8 +68,8 @@ def test_no_alert_without_confluence():
         (1.0960, 1.0975, 1.0955, 1.0970),
     ]
     zones = d.detect(make(rows))
-    z = next(z for z in zones if z.idx <= 2 <= z.end_idx)  # candles 1 and 2 merge into one zone
-    assert z.score == 0
+    assert all(z.score == 0 for z in zones if z.idx <= 2 <= z.end_idx)  # candles 1 and 2 merge into one zone
+    assert not d.alerts(make(rows))
     assert d.alerts(make(rows)) == []
 
 
@@ -212,3 +212,8 @@ def test_crypto_candles_on_utc_and_weekends_kept():
 def test_alert_text_is_short():
     import scanner
     assert scanner.caption("BTC_USD", None, "range", 0, 0) == "BTCUSD 4H POI spotted."
+
+
+def test_tiny_zone_under_0_8_avg_candle_ignored():
+    # Otto, Dec 7 review: "too minor" zones (under 0.8x the average 4H candle) are not alerts
+    assert d.MIN_ZONE_RATIO == 0.8

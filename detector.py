@@ -20,7 +20,7 @@ import pandas as pd
 PROXIMITY_CANDLES = 5      # alert distance, in average 4H candle ranges
 ATR_PERIOD = 14            # candles used for the average range
 LIQ_FRACTAL = 2            # candles each side that make a liquidity high/low (for sweeps)
-MIN_ZONE_RATIO = 0.5       # zones smaller than this x average 4H range are ignored
+MIN_ZONE_RATIO = 0.8  # Dec 7 review: zones under 0.8x avg 4H candle were mostly invalid ("too minor")
 CHAIN_TOLERANCE = 0.1      # "touch" for chains allows this x average range (feeds differ by a pip or two)
 SWEEP_WINDOW = 2
 RANGE_LOOKBACK = 3         # range zone reaches back to the last opposite swing within this many candles
