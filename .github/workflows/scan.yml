@@ -51,6 +51,7 @@ jobs:
         run: |
           python scanner.py --kind daily --dry-run --only crypto
           python scanner.py --kind daily --dry-run --only indices
+          python probe_duka.py
         env:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
       - if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe'
