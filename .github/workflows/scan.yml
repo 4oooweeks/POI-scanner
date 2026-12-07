@@ -33,6 +33,12 @@ jobs:
         run: python scanner.py --kind daily --dry-run --only fx
         env:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
+          CHART_DIR: review_charts
+      - if: github.event.inputs.kind == 'review'
+        uses: actions/upload-artifact@v4
+        with:
+          name: review-charts
+          path: review_charts/
       - if: github.event.inputs.kind != 'review'
         run: python scanner.py --kind ${{ github.event.inputs.kind || 'auto' }}
         env:

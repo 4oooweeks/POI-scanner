@@ -275,7 +275,9 @@ def scan(symbol: str, df: pd.DataFrame, state: dict, send) -> int:
         print(f"ALERT,{symbol.replace('_', '')},{z.time:%Y-%m-%d %H:%M},"
               f"{'demand' if z.direction == 'bullish' else 'supply'},{kind},{fmt(bot)},{fmt(top)},"
               f"{'+'.join(z.confluences)},{dist:.1f}")
-        png = chart(df, z, symbol, Path(f"/tmp/{symbol}_{z.idx}_{kind}.png"))
+        out_dir = Path(os.environ.get("CHART_DIR", "/tmp"))
+        out_dir.mkdir(parents=True, exist_ok=True)
+        png = chart(df, z, symbol, out_dir / f"{symbol}_{z.time:%Y%m%d_%H%M}_{z.direction}_{kind}.png")
         send(text, png)
         state[key] = datetime.now(timezone.utc).isoformat(timespec="minutes")
         sent += 1
