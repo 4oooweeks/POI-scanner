@@ -351,16 +351,22 @@ def read_markets(path: Path = HERE / "markets.txt") -> dict[str, list[str]]:
     return groups
 
 
-def briefing(rows: list[tuple[str, d.Zone, str, float]]) -> str:
+def briefing(rows: list[tuple[str, d.Zone, str, float]], shown: int = 3) -> str:
+    """One short line: Otto wants charts, not long text lists (Dec 8)."""
     if not rows:
-        return "Daily POI briefing\nNo live zones within range."
-    lines = ["Daily POI briefing"]
-    for sym, z, kind, dist in sorted(rows, key=lambda r: (-r[1].score, r[3])):
-        top, bot = (z.range_top, z.range_bottom) if kind == "range" else (z.top, z.bottom)
-        side = "supply" if z.direction == "bearish" else "demand"
-        lines.append(f"• {sym.replace('_', '')} {side} {kind} {fmt(bot)}-{fmt(top)}, "
-                     f"{z.score}/3 {'+'.join(z.confluences)}, {dist:.1f} away")
-    return "\n".join(lines)
+        return "Daily POI briefing: no live zones in range."
+    n = len({(r[0], r[1].idx) for r in rows})
+    return f"Daily POI briefing: {n} live zone{'s' if n != 1 else ''} in range. The {min(shown, n)} closest:"
+
+
+def briefing_picks(rows: list[tuple[str, d.Zone, str, float]], shown: int = 3):
+    """The closest zones of the briefing, one per zone, for a chart each."""
+    seen, out = set(), []
+    for sym, z, kind, dist in sorted(rows, key=lambda r: r[3]):
+        if (sym, z.idx) not in seen:
+            seen.add((sym, z.idx))
+            out.append((sym, z))
+    return out[:shown]
 
 
 def nearest(df: pd.DataFrame) -> list[tuple[d.Zone, float]]:
@@ -521,7 +527,11 @@ def main() -> None:
             continue
         if kind == "daily":
             try:
-                say(briefing([(s, z, k, dist) for s, df in markets for z, k, dist in d.alerts(df)]))
+                rows = [(s, z, k, dist) for s, df in markets for z, k, dist in d.alerts(df)]
+                say(briefing(rows))
+                frames = dict(markets)
+                for s, z in briefing_picks(rows):
+                    send(caption(s, z, "", 0, 0), chart(frames[s], z, s, Path(f"/tmp/brief_{s}_{z.idx}.png")))
             except Exception as e:  # a failed briefing must not stop the alerts
                 print(f"[{group}] briefing not sent: {e}")
         total = sum(scan(s, df, state, send) for s, df in markets)

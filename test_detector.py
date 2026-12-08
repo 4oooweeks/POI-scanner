@@ -238,3 +238,11 @@ def test_late_github_runs_still_handle_the_close():
     assert scanner.latest_close("ny", datetime(2026, 12, 5, 12, 0, tzinfo=timezone.utc)) is None  # Saturday
     t, k = scanner.latest_close("utc", datetime(2026, 12, 5, 0, 55, tzinfo=timezone.utc))
     assert (t.hour, k) == (0, "daily")
+
+
+def test_daily_briefing_is_one_short_line():
+    from types import SimpleNamespace as Z
+    a, b = Z(idx=1), Z(idx=2)
+    rows = [("EUR_USD", a, "refined", 3.0), ("GBP_USD", b, "refined", 1.0), ("EUR_USD", a, "range", 2.0)]
+    assert scanner.briefing(rows) == "Daily POI briefing: 2 live zones in range. The 2 closest:"
+    assert scanner.briefing_picks(rows) == [("GBP_USD", b), ("EUR_USD", a)]
