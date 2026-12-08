@@ -231,14 +231,20 @@ def send_album(token: str, chat_id: str, items: list[tuple[str, Path]]) -> None:
         if len(chunk) == 1:
             send_photo(token, chat_id, chunk[0][0], chunk[0][1], False)
             continue
-        files = {f"p{j}": open(png, "rb") for j, (_, png) in enumerate(chunk)}
         media = [{"type": "photo", "media": f"attach://p{j}", "caption": cap} for j, (cap, _) in enumerate(chunk)]
-        try:
-            r = requests.post(f"https://api.telegram.org/bot{token}/sendMediaGroup",
-                              data={"chat_id": chat_id, "media": json.dumps(media)}, files=files, timeout=120)
-        finally:
-            for f in files.values():
-                f.close()
+        for attempt in range(3):
+            if i or attempt:
+                time.sleep(4)   # Telegram allows ~20 photos a minute per chat
+            files = {f"p{j}": open(png, "rb") for j, (_, png) in enumerate(chunk)}
+            try:
+                r = requests.post(f"https://api.telegram.org/bot{token}/sendMediaGroup",
+                                  data={"chat_id": chat_id, "media": json.dumps(media)}, files=files, timeout=120)
+            finally:
+                for f in files.values():
+                    f.close()
+            if r.status_code != 429:
+                break
+            time.sleep(r.json().get("parameters", {}).get("retry_after", 30))
         if not r.ok:
             raise RuntimeError(f"Telegram sendMediaGroup failed: {r.text}")
 
@@ -375,8 +381,8 @@ HP_CONFLUENCES = {"sweep", "chain"}   # Otto's ratings: refined + sweep/chain = 
 
 
 def clean_zones(rows: list[tuple[str, d.Zone, str, float]]) -> list[tuple[str, d.Zone, str]]:
-    """The cleanest live 4H POIs for the daily update: refined zones with a sweep or chain,
-    one per zone, closest first."""
+    """The cleanest live 4H POIs for the daily update: untouched refined zones with a sweep or chain,
+    at any distance (older zones count too), one per zone, closest first."""
     seen, out = set(), []
     for sym, z, kind, dist in sorted(rows, key=lambda r: r[3]):
         if kind != "refined" or not HP_CONFLUENCES & set(z.confluences) or (sym, z.idx) in seen:
@@ -544,7 +550,8 @@ def main() -> None:
             continue
         if kind == "daily":  # Otto (Dec 8): one greeting line + charts of the cleanest zones, no text list
             try:
-                rows = [(s, z, k, dist) for s, df in markets for z, k, dist in d.alerts(df)]
+                # Otto (Dec 8): every high-probability zone, any distance, also from previous days
+                rows = [(s, z, "refined", dist) for s, df in markets for z, dist in nearest(df)]
                 frames = dict(markets)
                 picks = clean_zones(rows)
                 items = [(s.replace("_", ""), chart(frames[s], z, s, Path(f"/tmp/brief_{s}_{z.idx}.png")))
