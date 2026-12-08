@@ -165,7 +165,10 @@ def rule_alerts(m, rows):
 
 
 def account_lines(accounts):
-    """accounts: [{name, status, size, pnl, max_loss}] for active prop accounts."""
+    """accounts: [{name, status, size, pnl, max_loss}] for active prop accounts, None when unreachable."""
+    if accounts is None:
+        return ["Connect POI Scanner to your Tracked Accounts database (••• > Connections) to see how far "
+                "each prop account is from its drawdown limit, and to leave Backtesting trades out."]
     lines = []
     for a in accounts:
         if not a["size"] or not a["max_loss"]:
@@ -395,7 +398,15 @@ def months_back(key, k):
 
 def load(n, trades_ds, accounts_ds, session_of, since):
     """All live trades with an R from `since` (YYYY-MM-01), and active prop accounts."""
-    acc_pages = n.query(accounts_ds)
+    try:
+        acc_pages = n.query(accounts_ds)
+    except RuntimeError as e:     # Tracked Accounts not connected to the integration yet
+        print("accounts unreachable:", str(e)[:120])
+        acc_pages = None
+    if acc_pages is None:
+        pages = n.query(trades_ds, {"property": "Time", "date": {"on_or_after": since}})
+        trades = [trade_record(p, session_of) for p in pages]
+        return [t for t in trades if t["r"] is not None and t["month"]], None
     names = {a["id"]: "".join(x.get("plain_text", "") for x in next(
         (v["title"] for v in a["properties"].values() if v.get("type") == "title"), [])) for a in acc_pages}
     pages = n.query(trades_ds, {"property": "Time", "date": {"on_or_after": since}})
