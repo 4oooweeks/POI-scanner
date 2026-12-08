@@ -94,7 +94,7 @@ def test_v2_core_numbers():
     trades = [T(2, day=1, plan="Yes", risk=0.5), T(-1, day=2, plan="No", mistake="FOMO", risk=1),
               T(-1, day=3, plan="Yes", risk=0.5), T(3, day=4)]
     m = v2.metrics(trades, trades)
-    assert m["exp"] == 0.75 and m["total"] == 3
+    assert m["exp"] == 1.33 and m["total"] == 3
     assert m["adh"] == round(2 / 3, 3) and m["logged"] == 3
     assert m["lost"] == -1
     assert m["dd"] == 2 and m["streak"] == 2

@@ -148,7 +148,7 @@ def edge_rows(month, three):
 def metrics(month, three):
     adh, logged = adherence(month)
     return {"n": len(month), "total": round(sum(t["r"] for t in month), 2),
-            "exp": expectancy(month), "exp3": expectancy(three), "adh": adh, "logged": logged,
+            "exp": expectancy(on_plan(month)), "exp3": expectancy(on_plan(three)), "adh": adh, "logged": logged,
             "lost": r_lost_to_mistakes(month), "dd": max_drawdown(month), "streak": losing_streak(month),
             "risk": risk_consistency(month)}
 
@@ -287,7 +287,7 @@ def build_sections(month, three, m, rows, accounts, checks, images):
     if checks:
         kids.append(para(_t("Grade last month's checks first:", bold=True)))
         kids += [bullet(_t(f"{k}: ", bold=True), _t(c)) for k, c in checks]
-    kids.append(para(_t(f"{m['n']} trades · {m['total']:+g}R · expectancy {_fmt(m['exp'])} "
+    kids.append(para(_t(f"{m['n']} trades · {m['total']:+g}R · on-plan expectancy {_fmt(m['exp'])} per trade "
                         f"(3 months {_fmt(m['exp3'])})", color="gray")))
     blocks.append(toggle("Scorecard", f"{m['total']:+g}R, {m['n']} trades", kids))
 
