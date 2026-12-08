@@ -71,3 +71,10 @@ def test_old_trades_are_left_alone():
     n = FakeNotion([review("dec", "2026-12-01")], [trade("old", "2023-06-02"), trade("t1", "2026-11-20")])
     assert nr.run(n, now=datetime(2026, 12, 8, tzinfo=nr.TZ)) == 1
     assert n.created == ["2026-11-01"] and "old" not in n.patched
+
+
+def test_pareto_lines_are_short():
+    trades = [(2, {"Pair": ["GER40"]}), (-1, {"Pair": ["EUR/CHF"]})]
+    assert nr.pareto_lines(trades) == [("Pair", "Keep GER40 (+2R) · Losing R EUR/CHF (-1R)")]
+    block = nr.pareto_block(trades)["heading_2"]
+    assert block["is_toggleable"] and len(block["children"]) == 1

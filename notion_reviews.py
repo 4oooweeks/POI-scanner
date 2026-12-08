@@ -77,7 +77,7 @@ def create_review(n, key):
     except RuntimeError as e:      # template not allowed: write the same headings ourselves
         print("template failed, writing headings:", e)
         blocks = []
-        for h in ["Comments", "What went right", "What went wrong", "Next Month"]:
+        for h in NOTE_HEADINGS:
             blocks += [{"heading_2": {"rich_text": [{"text": {"content": h}}]}}, {"divider": {}},
                        {"paragraph": {"rich_text": []}}]
         page = n.call("POST", "/pages", {**body, "children": blocks})
@@ -86,7 +86,8 @@ def create_review(n, key):
 
 
 NY = ZoneInfo("America/New_York")
-PARETO_TITLE = "Pareto (auto-updated)"
+PARETO_TITLE = "Pareto: what made your R"
+NOTE_HEADINGS = ["What worked", "What didn't", "One change for next month"]
 # Input name -> how to read it from a trade's properties
 DIMENSIONS = ["Pair", "Edge", "Source", "Entry Type", "Confluences", "Phase", "4H", "Setup Confidence",
               "Session", "Day"]
@@ -154,52 +155,50 @@ def pareto(trades, share=0.8):
     return result
 
 
-def pareto_blocks(trades):
-    def txt(s, bold=False):
-        return {"text": {"content": s}, "annotations": {"bold": bold}}
-
+def pareto_lines(trades):
+    """One short line per input: what to keep and what lost R."""
     def fmt(items):
-        return ", ".join(f"{v} ({R:+g}R, {c} trades)" for v, R, c in items)
+        return ", ".join(f"{v} ({R:+g}R)" for v, R, _ in items)
 
-    total = round(sum(r for r, _ in trades), 2)
-    blocks = [{"paragraph": {"rich_text": [txt(
-        f"{len(trades)} trades, {total:+g}R. For each input: the few that made ~80% of your R "
-        "(keep and do more), the small ones (review), and the ones that lost R (cut or fix).")]}}]
-    for dim, (vital, rest, losing) in pareto(trades).items():
-        lines = [[txt("Keep: ", True), txt(fmt(vital) or "nothing positive yet")]]
-        if rest:
-            lines.append([txt("Review (small share): ", True), txt(fmt(rest))])
+    lines = []
+    for dim, (vital, _rest, losing) in pareto(trades).items():
+        parts = [f"Keep {fmt(vital)}" if vital else "Keep: nothing positive yet"]
         if losing:
-            lines.append([txt("Losing R: ", True), txt(fmt(losing))])
-        blocks.append({"toggle": {"rich_text": [txt(dim, True)], "children": [
-            {"bulleted_list_item": {"rich_text": l}} for l in lines]}})
-    return blocks
+            parts.append(f"Losing R {fmt(losing)}")
+        lines.append((dim, " · ".join(parts)))
+    return lines
+
+
+def pareto_block(trades):
+    """A collapsed toggle heading holding one bullet per input."""
+    total = round(sum(r for r, _ in trades), 2)
+    kids = [{"bulleted_list_item": {"rich_text": [
+        {"text": {"content": f"{dim}: "}, "annotations": {"bold": True}},
+        {"text": {"content": line}}]}} for dim, line in pareto_lines(trades)]
+    return {"heading_2": {"is_toggleable": True, "children": kids, "rich_text": [
+        {"text": {"content": PARETO_TITLE}},
+        {"text": {"content": f"  {len(trades)} trades, {total:+g}R"}, "annotations": {"color": "gray"}}]}}
 
 
 def write_pareto(n, review_id, trades):
     """Replace the Pareto section at the top of the review page. Otto's own text is never touched."""
     kids = n.call("GET", f"/blocks/{review_id}/children?page_size=100")["results"]
-    head, after = None, None
     for i, b in enumerate(kids):
         if b["type"] == "heading_2" and "".join(
-                t["plain_text"] for t in b["heading_2"]["rich_text"]) == PARETO_TITLE:
-            head = b
-            for b2 in kids[i + 1:]:
-                if b2["type"] in ("heading_1", "heading_2"):
-                    break
-                n.call("DELETE", f"/blocks/{b2['id']}")
+                t["plain_text"] for t in b["heading_2"]["rich_text"]).startswith((PARETO_TITLE, "Pareto (auto")):
+            if not b["heading_2"].get("is_toggleable"):   # old layout: loose blocks under the heading
+                for b2 in kids[i + 1:]:
+                    if b2["type"] in ("heading_1", "heading_2"):
+                        break
+                    n.call("DELETE", f"/blocks/{b2['id']}")
+            n.call("DELETE", f"/blocks/{b['id']}")
             break
-    new = pareto_blocks(trades) + [{"divider": {}}]
-    if head is None:
-        body = {"children": [{"heading_2": {"rich_text": [{"text": {"content": PARETO_TITLE}}]}}] + new,
-                "position": {"type": "start"}}
-        try:
-            n.call("PATCH", f"/blocks/{review_id}/children", body)
-        except RuntimeError:       # older API without "position": append at the end instead
-            body.pop("position")
-            n.call("PATCH", f"/blocks/{review_id}/children", body)
-    else:
-        n.call("PATCH", f"/blocks/{review_id}/children", {"children": new, "after": head["id"]})
+    body = {"children": [pareto_block(trades)], "position": {"type": "start"}}
+    try:
+        n.call("PATCH", f"/blocks/{review_id}/children", body)
+    except RuntimeError:       # older API without "position": append at the end instead
+        body.pop("position")
+        n.call("PATCH", f"/blocks/{review_id}/children", body)
 
 
 def month_trades(n, review_id):
