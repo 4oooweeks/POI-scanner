@@ -241,6 +241,7 @@ def test_late_github_runs_still_handle_the_close():
 
 
 def test_daily_briefing_is_one_short_line():
+    import scanner
     from types import SimpleNamespace as Z
     a, b = Z(idx=1), Z(idx=2)
     rows = [("EUR_USD", a, "refined", 3.0), ("GBP_USD", b, "refined", 1.0), ("EUR_USD", a, "range", 2.0)]
