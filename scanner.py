@@ -285,14 +285,20 @@ NEON = mpf.make_mpf_style(
 )
 
 
-def chart(df: pd.DataFrame, z: d.Zone, symbol: str, out: Path) -> Path:
-    view = df.iloc[max(0, z.idx - 40):]
+def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
+    """One chart of the pair with every given zone drawn on it (a single Zone also works)."""
+    zones = [zones] if isinstance(zones, d.Zone) else list(zones)
+    first = min(z.idx for z in zones)
+    view = df.iloc[max(0, first - 40):]
     if len(view) > 160:
-        view = df.tail(160)
-    col = "#ff2e88" if z.direction == "bearish" else "#00e5ff"
-    where = view.index >= z.time
-    fills = [dict(y1=z.range_bottom, y2=z.range_top, where=where, alpha=0.10, color=col),
-             dict(y1=z.bottom, y2=z.top, where=where, alpha=0.30, color=col)]
+        view = df.iloc[max(0, min(first - 10, len(df) - 160)):]
+    fills = []
+    for z in zones:
+        col = "#ff2e88" if z.direction == "bearish" else "#00e5ff"
+        where = view.index >= z.time
+        if len(zones) == 1:
+            fills.append(dict(y1=z.range_bottom, y2=z.range_top, where=where, alpha=0.10, color=col))
+        fills.append(dict(y1=z.bottom, y2=z.top, where=where, alpha=0.30, color=col))
     mpf.plot(view, type="candle", style=NEON, fill_between=fills, figsize=(12, 6),
              title=symbol.replace("_", ""), ylabel="", axisoff=True,
              savefig=dict(fname=out, dpi=110, bbox_inches="tight", facecolor="#0a0e1a"))
@@ -445,7 +451,7 @@ def fetch_market(symbol: str, group: str, calendar: str, td_key: str | None) -> 
 def scan(symbol: str, df: pd.DataFrame, state: dict, send) -> int:
     zones = d.detect(df)
     last = float(df["close"].iloc[-1])
-    sent = 0
+    sent, new = 0, []
     for z, kind, dist in d.alerts(df, zones):
         key = alert_key(symbol, z, kind)
         if key in state:
@@ -456,12 +462,16 @@ def scan(symbol: str, df: pd.DataFrame, state: dict, send) -> int:
               f"{'demand' if z.direction == 'bullish' else 'supply'},{kind},{fmt(bot)},{fmt(top)},"
               f"{'+'.join(z.confluences)},{dist:.1f},"
               f"{(z.top - z.bottom) / (df['high'] - df['low']).rolling(d.ATR_PERIOD, min_periods=1).mean().iloc[z.idx]:.2f}")
-        out_dir = Path(os.environ.get("CHART_DIR", "/tmp"))
-        out_dir.mkdir(parents=True, exist_ok=True)
-        png = chart(df, z, symbol, out_dir / f"{symbol}_{z.time:%Y%m%d_%H%M}_{z.direction}_{kind}.png")
-        send(text, png)
+        if os.environ.get("CHART_DIR"):   # review mode: one chart per zone, named for the ratings page
+            out_dir = Path(os.environ["CHART_DIR"])
+            out_dir.mkdir(parents=True, exist_ok=True)
+            send(text, chart(df, z, symbol, out_dir / f"{symbol}_{z.time:%Y%m%d_%H%M}_{z.direction}_{kind}.png"))
+        else:
+            new.append(z)
         state[key] = datetime.now(timezone.utc).isoformat(timespec="minutes")
         sent += 1
+    if new:   # Otto (Dec 8): one image per pair with all its new zones, never the same chart twice
+        send(caption(symbol, new[0], "", 0, last), chart(df, new, symbol, Path(f"/tmp/{symbol}_alerts.png")))
     return sent
 
 
@@ -543,9 +553,11 @@ def main() -> None:
                 pick = [next(r for r in ranked if r[0] == m) for m, _ in markets if any(r[0] == m for r in ranked)]
             else:
                 pick = ranked[:3]
+            by_pair = {}
             for s, z, dist in pick:
-                png = chart(frames[s], z, s, Path(f"/tmp/closest_{s}_{z.idx}.png"))
-                send(f"{s.replace('_', '')} 4H POI", png)
+                by_pair.setdefault(s, []).append(z)
+            for s, zs in by_pair.items():
+                send(f"{s.replace('_', '')} 4H POI", chart(frames[s], zs, s, Path(f"/tmp/closest_{s}.png")))
             print(f"[{group}] closest: {len(rows)} live zones listed")
             continue
         if kind == "daily":  # Otto (Dec 8): one greeting line + charts of the cleanest zones, no text list
@@ -554,8 +566,11 @@ def main() -> None:
                 rows = [(s, z, "refined", dist) for s, df in markets for z, dist in nearest(df)]
                 frames = dict(markets)
                 picks = clean_zones(rows)
-                items = [(s.replace("_", ""), chart(frames[s], z, s, Path(f"/tmp/brief_{s}_{z.idx}.png")))
-                         for s, z, _ in picks]
+                by_pair = {}
+                for s, z, _ in picks:   # one chart per pair with all its zones
+                    by_pair.setdefault(s, []).append(z)
+                items = [(s.replace("_", ""), chart(frames[s], zs, s, Path(f"/tmp/brief_{s}.png")))
+                         for s, zs in by_pair.items()]
                 say(GREETING if items else "Hi Otto, no clean 4H POIs today")
                 if a.dry_run:
                     for cap, png in items:
