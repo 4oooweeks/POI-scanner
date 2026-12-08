@@ -224,6 +224,25 @@ def send_photo(token: str, chat_id: str, caption: str, png: Path, silent: bool) 
         raise RuntimeError(f"Telegram sendPhoto failed: {r.text}")
 
 
+def send_album(token: str, chat_id: str, items: list[tuple[str, Path]]) -> None:
+    """Charts as Telegram albums (10 per album), each captioned with the pair only."""
+    for i in range(0, len(items), 10):
+        chunk = items[i:i + 10]
+        if len(chunk) == 1:
+            send_photo(token, chat_id, chunk[0][0], chunk[0][1], False)
+            continue
+        files = {f"p{j}": open(png, "rb") for j, (_, png) in enumerate(chunk)}
+        media = [{"type": "photo", "media": f"attach://p{j}", "caption": cap} for j, (cap, _) in enumerate(chunk)]
+        try:
+            r = requests.post(f"https://api.telegram.org/bot{token}/sendMediaGroup",
+                              data={"chat_id": chat_id, "media": json.dumps(media)}, files=files, timeout=120)
+        finally:
+            for f in files.values():
+                f.close()
+        if not r.ok:
+            raise RuntimeError(f"Telegram sendMediaGroup failed: {r.text}")
+
+
 def send_text(token: str, chat_id: str, text: str) -> None:
     chunks, cur = [], ""
     for line in text.splitlines():  # Telegram limit is 4096 characters per message
@@ -351,22 +370,20 @@ def read_markets(path: Path = HERE / "markets.txt") -> dict[str, list[str]]:
     return groups
 
 
-def briefing(rows: list[tuple[str, d.Zone, str, float]], shown: int = 3) -> str:
-    """One short line: Otto wants charts, not long text lists (Dec 8)."""
-    if not rows:
-        return "Daily POI briefing: no live zones in range."
-    n = len({(r[0], r[1].idx) for r in rows})
-    return f"Daily POI briefing: {n} live zone{'s' if n != 1 else ''} in range. The {min(shown, n)} closest:"
+GREETING = "Hi Otto, here are your POIs of interest today"
+HP_CONFLUENCES = {"sweep", "chain"}   # Otto's ratings: refined + sweep/chain = 11 of 12 HP zones
 
 
-def briefing_picks(rows: list[tuple[str, d.Zone, str, float]], shown: int = 3):
-    """The closest zones of the briefing, one per zone, for a chart each."""
+def clean_zones(rows: list[tuple[str, d.Zone, str, float]]) -> list[tuple[str, d.Zone, str]]:
+    """The cleanest live 4H POIs for the daily update: refined zones with a sweep or chain,
+    one per zone, closest first."""
     seen, out = set(), []
     for sym, z, kind, dist in sorted(rows, key=lambda r: r[3]):
-        if (sym, z.idx) not in seen:
-            seen.add((sym, z.idx))
-            out.append((sym, z))
-    return out[:shown]
+        if kind != "refined" or not HP_CONFLUENCES & set(z.confluences) or (sym, z.idx) in seen:
+            continue
+        seen.add((sym, z.idx))
+        out.append((sym, z, kind))
+    return out
 
 
 def nearest(df: pd.DataFrame) -> list[tuple[d.Zone, float]]:
@@ -525,13 +542,21 @@ def main() -> None:
                 send(f"{s.replace('_', '')} 4H POI", png)
             print(f"[{group}] closest: {len(rows)} live zones listed")
             continue
-        if kind == "daily":
+        if kind == "daily":  # Otto (Dec 8): one greeting line + charts of the cleanest zones, no text list
             try:
                 rows = [(s, z, k, dist) for s, df in markets for z, k, dist in d.alerts(df)]
-                say(briefing(rows))
                 frames = dict(markets)
-                for s, z in briefing_picks(rows):
-                    send(caption(s, z, "", 0, 0), chart(frames[s], z, s, Path(f"/tmp/brief_{s}_{z.idx}.png")))
+                picks = clean_zones(rows)
+                items = [(s.replace("_", ""), chart(frames[s], z, s, Path(f"/tmp/brief_{s}_{z.idx}.png")))
+                         for s, z, _ in picks]
+                say(GREETING if items else "Hi Otto, no clean 4H POIs today")
+                if a.dry_run:
+                    for cap, png in items:
+                        print("-", cap, png)
+                else:
+                    send_album(token, chat, items)
+                for s, z, k in picks:   # already shown today: don't send them again as alerts
+                    state[alert_key(s, z, k)] = datetime.now(timezone.utc).isoformat(timespec="minutes")
             except Exception as e:  # a failed briefing must not stop the alerts
                 print(f"[{group}] briefing not sent: {e}")
         total = sum(scan(s, df, state, send) for s, df in markets)

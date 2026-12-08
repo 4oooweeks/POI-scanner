@@ -240,10 +240,10 @@ def test_late_github_runs_still_handle_the_close():
     assert (t.hour, k) == (0, "daily")
 
 
-def test_daily_briefing_is_one_short_line():
+def test_daily_update_keeps_only_clean_zones():
     import scanner
     from types import SimpleNamespace as Z
-    a, b = Z(idx=1), Z(idx=2)
-    rows = [("EUR_USD", a, "refined", 3.0), ("GBP_USD", b, "refined", 1.0), ("EUR_USD", a, "range", 2.0)]
-    assert scanner.briefing(rows) == "Daily POI briefing: 2 live zones in range. The 2 closest:"
-    assert scanner.briefing_picks(rows) == [("GBP_USD", b), ("EUR_USD", a)]
+    hp, bos, far = Z(idx=1, confluences=["sweep", "BOS"]), Z(idx=2, confluences=["BOS"]), Z(idx=3, confluences=["chain"])
+    rows = [("EUR_USD", far, "refined", 4.0), ("GBP_USD", bos, "refined", 1.0), ("EUR_USD", hp, "refined", 2.0),
+            ("EUR_USD", hp, "range", 1.5)]
+    assert scanner.clean_zones(rows) == [("EUR_USD", hp, "refined"), ("EUR_USD", far, "refined")]
