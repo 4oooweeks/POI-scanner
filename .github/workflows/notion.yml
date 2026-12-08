@@ -15,7 +15,8 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install requests
+      - run: pip install requests matplotlib
       - run: python notion_reviews.py
         env:
           NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+          REVIEW_STYLE: ${{ vars.REVIEW_STYLE }}   # v2 (default) or v1 to switch back

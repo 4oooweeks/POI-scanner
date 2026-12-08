@@ -17,11 +17,16 @@ from zoneinfo import ZoneInfo
 
 import requests
 
+import review_v2
+
 API = "https://api.notion.com/v1"
 VERSION = "2025-09-03"
 TRADES = "1d654e4d-9822-803d-ba03-000b8b31cbf0"    # Trading data source
 REVIEWS = "37054e4d-9822-8083-bf7c-000ba167203f"   # Monthly Reports data source
+ACCOUNTS = "20554e4d-9822-80b8-9177-000b9d7676b7"  # Tracked Accounts data source
 TZ = ZoneInfo("Australia/Sydney")
+# "v2" (trial from Dec 8 2026) or "v1" (Pareto + What worked / What didn't). Set as a GitHub repo variable.
+STYLE = os.environ.get("REVIEW_STYLE") or "v2"
 
 
 def month_key(date_str):
@@ -45,6 +50,15 @@ class Notion:
         if r.status_code >= 400:
             raise RuntimeError(f"{method} {path} -> {r.status_code}: {r.text[:300]}")
         return r.json()
+
+    def upload(self, data, filename, content_type="image/png"):
+        """Uploads a small file to Notion; returns the file_upload id for an image block."""
+        up = self.call("POST", "/file_uploads", {"filename": filename, "content_type": content_type})
+        r = self.s.post(f"{API}/file_uploads/{up['id']}/send", timeout=60,
+                        headers={"Content-Type": None}, files={"file": (filename, data, content_type)})
+        if r.status_code >= 400:
+            raise RuntimeError(f"upload {filename} -> {r.status_code}: {r.text[:300]}")
+        return up["id"]
 
     def query(self, ds, flt=None):
         body, out = {"page_size": 100}, []
@@ -77,9 +91,16 @@ def create_review(n, key):
     except RuntimeError as e:      # template not allowed: write the same headings ourselves
         print("template failed, writing headings:", e)
         blocks = []
-        for h in NOTE_HEADINGS:
-            blocks += [{"heading_2": {"rich_text": [{"text": {"content": h}}]}}, {"divider": {}},
-                       {"paragraph": {"rich_text": []}}]
+        if STYLE == "v1":
+            for h in NOTE_HEADINGS:
+                blocks += [{"heading_2": {"rich_text": [{"text": {"content": h}}]}}, {"divider": {}},
+                           {"paragraph": {"rich_text": []}}]
+        else:
+            blocks.append({"heading_2": {"rich_text": [{"text": {"content": "Decisions"}}]}})
+            for h in review_v2.DECISIONS:
+                blocks += [{"heading_3": {"rich_text": [{"text": {"content": h}}]}},
+                           {"paragraph": {"rich_text": []}},
+                           {"paragraph": {"rich_text": [{"text": {"content": "Check: "}}]}}]
         page = n.call("POST", "/pages", {**body, "children": blocks})
     print(f"created {review_name(key)}")
     return page["id"]
@@ -235,6 +256,16 @@ def run(n, now=None):
                {"properties": {"Monthly Reviews": {"relation": [{"id": reviews[key]}]}}})
         linked += 1
     print(f"linked {linked} trade(s); {len(reviews)} monthly reviews")
+
+    if STYLE != "v1":
+        trades, accounts = review_v2.load(n, TRADES, ACCOUNTS, session_of,
+                                          review_v2.months_back(last_month, 2) + "-01")
+        for key in (last_month, this_month):
+            if key in reviews:
+                checks = review_v2.read_checks(n, reviews[review_v2.months_back(key, 1)]) \
+                    if review_v2.months_back(key, 1) in reviews else []
+                review_v2.write_review(n, reviews[key], key, trades, accounts, checks, PARETO_TITLE)
+        return linked
 
     for key in (last_month, this_month):
         if key in reviews:
