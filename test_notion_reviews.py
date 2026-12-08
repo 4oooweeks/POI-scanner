@@ -65,3 +65,9 @@ def test_trade_inputs_reads_notion_properties():
     assert got["Pair"] == ["GBP/USD"] and got["Confluences"] == ["4H LQ Sweep"]
     assert got["Edge"] == ["Proven"] and got["Source"] == ["POI scanner alert"]
     assert got["Session"] == ["New York"] and got["Day"] == ["Thursday"]
+
+
+def test_old_trades_are_left_alone():
+    n = FakeNotion([review("dec", "2026-12-01")], [trade("old", "2023-06-02"), trade("t1", "2026-11-20")])
+    assert nr.run(n, now=datetime(2026, 12, 8, tzinfo=nr.TZ)) == 1
+    assert n.created == ["2026-11-01"] and "old" not in n.patched

@@ -222,9 +222,14 @@ def run(n, now=None):
     unlinked = n.query(TRADES, {"and": [
         {"property": "Monthly Reviews", "relation": {"is_empty": True}},
         {"property": "Time", "date": {"is_not_empty": True}}]})
+    first = now.replace(day=1)
+    last_month = (first.replace(year=first.year - 1, month=12) if first.month == 1
+                  else first.replace(month=first.month - 1)).strftime("%Y-%m")
     linked = 0
     for trade in unlinked:
         key = month_key(trade["properties"]["Time"]["date"]["start"])
+        if key < last_month:       # only new trades: never touch old history or backtests
+            continue
         if key not in reviews:
             reviews[key] = create_review(n, key)
         n.call("PATCH", f"/pages/{trade['id']}",
@@ -232,9 +237,6 @@ def run(n, now=None):
         linked += 1
     print(f"linked {linked} trade(s); {len(reviews)} monthly reviews")
 
-    first = now.replace(day=1)
-    last_month = (first.replace(year=first.year - 1, month=12) if first.month == 1
-                  else first.replace(month=first.month - 1)).strftime("%Y-%m")
     for key in (last_month, this_month):
         if key in reviews:
             trades = month_trades(n, reviews[key])
