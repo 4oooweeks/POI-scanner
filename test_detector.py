@@ -247,3 +247,10 @@ def test_daily_update_keeps_only_clean_zones():
     rows = [("EUR_USD", far, "refined", 4.0), ("GBP_USD", bos, "refined", 1.0), ("EUR_USD", hp, "refined", 2.0),
             ("EUR_USD", hp, "range", 1.5)]
     assert scanner.clean_zones(rows) == [("EUR_USD", hp, "refined"), ("EUR_USD", far, "refined")]
+
+
+def test_pair_groups_eur_then_usd():
+    import scanner
+    items = [("GBPUSD", 1), ("EURJPY", 2), ("AUDNZD", 3), ("EURUSD", 4), ("XAUUSD", 5)]
+    assert scanner.pair_groups(items) == [("EUR", [("EURJPY", 2), ("EURUSD", 4)]),
+                                          ("USD", [("GBPUSD", 1), ("XAUUSD", 5)]), ("Other", [("AUDNZD", 3)])]

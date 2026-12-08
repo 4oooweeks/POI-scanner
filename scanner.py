@@ -274,34 +274,34 @@ def caption(symbol: str, z: d.Zone, kind: str, dist: float, last: float) -> str:
     return f"{symbol.replace('_', '')} 4H POI spotted."
 
 
-NEON = mpf.make_mpf_style(
-    base_mpf_style="nightclouds",
-    marketcolors=mpf.make_marketcolors(up="#00ffa3", down="#ff2e88", edge="inherit",
-                                       wick={"up": "#00ffa3", "down": "#ff2e88"}),
-    facecolor="#0a0e1a", figcolor="#0a0e1a", edgecolor="#1f2a44",
-    gridstyle="",
-    rc={"axes.labelcolor": "#8fa3c7", "xtick.color": "#8fa3c7", "ytick.color": "#8fa3c7",
-        "text.color": "#e6f1ff", "font.size": 10},
+# Otto's TradingView colours (Dec 8): white background, navy bearish bodies, white bullish bodies
+# with navy outline and wicks, light grey zone boxes.
+NAVY = "#0D2B9E"
+STYLE = mpf.make_mpf_style(
+    base_mpf_style="default",
+    marketcolors=mpf.make_marketcolors(up="#ffffff", down=NAVY, edge=NAVY, wick=NAVY, ohlc=NAVY),
+    facecolor="#ffffff", figcolor="#ffffff", edgecolor="#ffffff", gridstyle="",
+    rc={"axes.labelcolor": "#9aa0a6", "xtick.color": "#9aa0a6", "ytick.color": "#9aa0a6",
+        "text.color": "#131722", "font.size": 10},
 )
+ZONE_GREY = "#9ea3ad"
 
 
 def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
     """One chart of the pair with every given zone drawn on it (a single Zone also works)."""
     zones = [zones] if isinstance(zones, d.Zone) else list(zones)
     first = min(z.idx for z in zones)
-    view = df.iloc[max(0, first - 40):]
-    if len(view) > 160:
-        view = df.iloc[max(0, min(first - 10, len(df) - 160)):]
+    view = df.iloc[max(0, min(first - 20, len(df) - 120)):].tail(200)   # old zones still show as bands
     fills = []
     for z in zones:
-        col = "#ff2e88" if z.direction == "bearish" else "#00e5ff"
+        col = ZONE_GREY
         where = view.index >= z.time
         if len(zones) == 1:
-            fills.append(dict(y1=z.range_bottom, y2=z.range_top, where=where, alpha=0.10, color=col))
-        fills.append(dict(y1=z.bottom, y2=z.top, where=where, alpha=0.30, color=col))
-    mpf.plot(view, type="candle", style=NEON, fill_between=fills, figsize=(12, 6),
+            fills.append(dict(y1=z.range_bottom, y2=z.range_top, where=where, alpha=0.08, color=col))
+        fills.append(dict(y1=z.bottom, y2=z.top, where=where, alpha=0.25, color=col))
+    mpf.plot(view, type="candle", style=STYLE, fill_between=fills, figsize=(12, 6),
              title=symbol.replace("_", ""), ylabel="", axisoff=True,
-             savefig=dict(fname=out, dpi=110, bbox_inches="tight", facecolor="#0a0e1a"))
+             savefig=dict(fname=out, dpi=110, bbox_inches="tight", facecolor="#ffffff"))
     return out
 
 
@@ -384,6 +384,15 @@ def read_markets(path: Path = HERE / "markets.txt") -> dict[str, list[str]]:
 
 GREETING = "Hi Otto, here are your POIs of interest today"
 HP_CONFLUENCES = {"sweep", "chain"}   # Otto's ratings: refined + sweep/chain = 11 of 12 HP zones
+
+
+def pair_groups(items: list[tuple[str, Path]]) -> list[tuple[str, list]]:
+    """Charts grouped for one Telegram message each: EURxxx, then xxxUSD, then the rest."""
+    groups = {"EUR": [], "USD": [], "Other": []}
+    for cap, png in items:
+        key = "EUR" if cap.startswith("EUR") else "USD" if cap.endswith("USD") else "Other"
+        groups[key].append((cap, png))
+    return [(k, v) for k, v in groups.items() if v]
 
 
 def clean_zones(rows: list[tuple[str, d.Zone, str, float]]) -> list[tuple[str, d.Zone, str]]:
@@ -572,11 +581,11 @@ def main() -> None:
                 items = [(s.replace("_", ""), chart(frames[s], zs, s, Path(f"/tmp/brief_{s}.png")))
                          for s, zs in by_pair.items()]
                 say(GREETING if items else "Hi Otto, no clean 4H POIs today")
-                if a.dry_run:
-                    for cap, png in items:
-                        print("-", cap, png)
-                else:
-                    send_album(token, chat, items)
+                for name, group_items in pair_groups(items):   # Otto: EURxxx together, xxxUSD together
+                    if a.dry_run:
+                        print("album", name, [cap for cap, _ in group_items])
+                    else:
+                        send_album(token, chat, group_items)
                 for s, z, k in picks:   # already shown today: don't send them again as alerts
                     state[alert_key(s, z, k)] = datetime.now(timezone.utc).isoformat(timespec="minutes")
             except Exception as e:  # a failed briefing must not stop the alerts
