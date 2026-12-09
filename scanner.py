@@ -299,7 +299,10 @@ def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
         if len(zones) == 1:
             fills.append(dict(y1=z.range_bottom, y2=z.range_top, where=where, alpha=0.08, color=col))
         fills.append(dict(y1=z.bottom, y2=z.top, where=where, alpha=0.25, color=col))
-    mpf.plot(view, type="candle", style=STYLE, fill_between=fills, figsize=(12, 6),
+    lines = [[(view.index[max(0, view.index.searchsorted(df.index[z.lq_idx]))], z.lq_price), (view.index[-1], z.lq_price)]
+             for z in zones if z.lq and df.index[z.lq_idx] >= view.index[0]]
+    extra = dict(alines=dict(alines=lines, colors="#c62828", linewidths=1.0, linestyle="--")) if lines else {}
+    mpf.plot(view, type="candle", style=STYLE, fill_between=fills, figsize=(12, 6), **extra,
              title=symbol.replace("_", ""), ylabel="", axisoff=True,
              savefig=dict(fname=out, dpi=110, bbox_inches="tight", facecolor="#ffffff"))
     return out
@@ -383,7 +386,7 @@ def read_markets(path: Path = HERE / "markets.txt") -> dict[str, list[str]]:
 
 
 GREETING = "Hi Otto, here are your POIs of interest today"
-HP_CONFLUENCES = {"sweep", "chain"}   # Otto's ratings: refined + sweep/chain = 11 of 12 HP zones
+HP_CONFLUENCES = {"sweep", "chain", "LQ"}   # LQ in front added Dec 9 (Otto: HP confluence)
 
 
 def pair_groups(items: list[tuple[str, Path]]) -> list[tuple[str, list]]:

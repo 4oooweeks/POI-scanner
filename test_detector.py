@@ -254,3 +254,15 @@ def test_pair_groups_eur_then_usd():
     items = [("GBPUSD", 1), ("EURJPY", 2), ("AUDNZD", 3), ("EURUSD", 4), ("XAUUSD", 5)]
     assert scanner.pair_groups(items) == [("EUR", [("EURJPY", 2), ("EURUSD", 4)]),
                                           ("USD", [("GBPUSD", 1), ("XAUUSD", 5)]), ("Other", [("AUDNZD", 3)])]
+
+
+def test_lq_in_front_of_supply_zone():
+    # down move from a supply zone, small pullback high just under the zone, then lower
+    highs = [10, 10.2, 10.4, 10.6, 10.5, 9.6, 9.0, 9.3, 9.8, 9.4, 8.9, 8.6, 8.4, 8.3]
+    rows = [(h - 0.3, h, h - 0.6, h - 0.4) for h in highs]
+    df = pd.DataFrame(rows, columns=["open", "high", "low", "close"],
+                      index=pd.date_range("2026-12-01", periods=len(rows), freq="4h"))
+    z = d.Zone(4, df.index[4], "bearish", 10.5, 9.9, end_idx=4)
+    d.mark_lq_front(df, [z], d.liquidity_levels(df))
+    assert z.lq and z.lq_price == 9.8
+    assert "LQ" in z.confluences

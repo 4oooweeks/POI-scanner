@@ -22,6 +22,7 @@ ATR_PERIOD = 14            # candles used for the average range
 LIQ_FRACTAL = 2            # candles each side that make a liquidity high/low (for sweeps)
 MIN_ZONE_RATIO = 0.8  # Dec 7 review: zones under 0.8x avg 4H candle were mostly invalid ("too minor")
 CHAIN_TOLERANCE = 0.1      # "touch" for chains allows this x average range (feeds differ by a pip or two)
+LQ_NEAR = 1.0              # Dec 9 (Otto): LQ in front must rest "near" the zone edge: within this x avg 4H range
 SWEEP_WINDOW = 2
 RANGE_LOOKBACK = 3         # range zone reaches back to the last opposite swing within this many candles
 RANGE_MAX = 3.0            # a range zone taller than this x average range is not a base: keep refined only           # the sweep can be made by C1 or up to this many candles before it
@@ -41,11 +42,15 @@ class Zone:
     sweep: bool = False
     chain: bool = False
     bos: bool = False
+    lq: bool = False         # liquidity resting in front of the zone (Dec 9, HP confluence)
+    lq_idx: int = -1
+    lq_price: float = 0.0
     notes: list[str] = field(default_factory=list)
 
     @property
     def confluences(self) -> list[str]:
-        return [n for n, ok in (("sweep", self.sweep), ("chain", self.chain), ("BOS", self.bos)) if ok]
+        return [n for n, ok in (("sweep", self.sweep), ("chain", self.chain), ("BOS", self.bos),
+                                         ("LQ", self.lq)) if ok]
 
     @property
     def score(self) -> int:
@@ -198,6 +203,27 @@ def mark_sweeps(df: pd.DataFrame, zones: list[Zone], liq) -> None:
                     break
 
 
+def mark_lq_front(df: pd.DataFrame, zones: list[Zone], liq) -> None:
+    """Otto, Dec 9: price builds liquidity in front of the zone, sweeps it, then mitigates the zone.
+    Bearish zone: a fractal high that formed after the zone (in the leg away or the pullback),
+    BELOW the zone and within LQ_NEAR average ranges of its bottom, before the zone was mitigated.
+    Bullish mirrors with fractal lows above the zone."""
+    rng = (df["high"] - df["low"]).rolling(ATR_PERIOD, min_periods=1).mean().to_numpy()
+    for z in zones:
+        side = "high" if z.direction == "bearish" else "low"
+        stop = z.mitigated_idx if z.mitigated_idx is not None else len(df)
+        best = None
+        for (k, s, price) in liq:
+            if s != side or k <= z.end_idx + 2 or k + LIQ_FRACTAL >= stop:
+                continue
+            gap = (z.bottom - price) if side == "high" else (price - z.top)
+            if 0 < gap <= LQ_NEAR * rng[k] and (best is None or gap < best[0]):
+                best = (gap, k, price)
+        if best:
+            z.lq, z.lq_idx, z.lq_price = True, best[1], best[2]
+            z.notes.append(f"LQ in front at {best[2]:.5f} from {df.index[best[1]]:%Y-%m-%d %H:%M}")
+
+
 def mark_bos(df: pd.DataFrame, zones: list[Zone], swings) -> None:
     """Bearish zone: after C1, before the zone is mitigated, a 4H body closes
     below the last confirmed swing low known at C1. Bullish mirrors."""
@@ -256,6 +282,7 @@ def detect(df: pd.DataFrame) -> list[Zone]:
     zones = drop_small(df, zones)
     mark_mitigation(df, zones)
     mark_sweeps(df, zones, liq)
+    mark_lq_front(df, zones, liq)
     swings = structure_swings(df)
     mark_bos(df, zones, swings)
     mark_chains(df, zones, swings)
