@@ -44,6 +44,11 @@ class Zone:
     bos: bool = False
     extreme: bool = False    # sits at a structural swing high/low (Otto, Dec 10: the cleaner zones)
     invalid_idx: int | None = None   # price traded past the far edge (Otto, Dec 10: only this kills a zone)
+    sweep_idx: int = -1      # the liquidity high/low the zone swept (for the chart)
+    sweep_price: float = 0.0
+    sweep_at: int = -1       # candle that took it
+    chain_from: "Zone | None" = None   # earlier zone this one chains from
+    chain_touch: int = -1    # candle where price reached that earlier zone
     lq: bool = False         # liquidity resting in front of the zone (Dec 9, HP confluence)
     lq_idx: int = -1
     lq_price: float = 0.0
@@ -226,12 +231,16 @@ def mark_sweeps(df: pd.DataFrame, zones: list[Zone], liq) -> None:
                 untaken = h[between].max(initial=-1e18) < price
                 if untaken and h[w:z.end_idx + 1].max() > price:
                     z.sweep = True
+                    z.sweep_idx, z.sweep_price = k, price
+                    z.sweep_at = w + int((h[w:z.end_idx + 1] > price).argmax())
                     z.notes.append(f"swept high {price:.5f} from {df.index[k]:%Y-%m-%d %H:%M}")
                     break
             else:
                 untaken = l[between].min(initial=1e18) > price
                 if untaken and l[w:z.end_idx + 1].min() < price:
                     z.sweep = True
+                    z.sweep_idx, z.sweep_price = k, price
+                    z.sweep_at = w + int((l[w:z.end_idx + 1] < price).argmax())
                     z.notes.append(f"swept low {price:.5f} from {df.index[k]:%Y-%m-%d %H:%M}")
                     break
 
@@ -301,6 +310,9 @@ def mark_chains(df: pd.DataFrame, zones: list[Zone], swings) -> None:
             touching = z.bottom <= old.top + tol and z.top >= old.bottom - tol
             if reached and touching:
                 z.chain = True
+                z.chain_from = old
+                hit = (h[a:b] >= old.bottom - tol) if z.direction == "bearish" else (l[a:b] <= old.top + tol)
+                z.chain_touch = a + int(hit.argmax())
                 z.notes.append(f"chains with zone from {old.time:%Y-%m-%d %H:%M}")
                 break
 

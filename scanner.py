@@ -287,24 +287,51 @@ STYLE = mpf.make_mpf_style(
 ZONE_GREY = "#9ea3ad"
 
 
+BOX_FILL, BOX_EDGE, LINE_GREY, X_RED, LABEL_GREY = "#f2f2f4", "#c9ccd3", "#8c9199", "#c62828", "#4a4f57"
+
+
 def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
-    """One chart of the pair with every given zone drawn on it (a single Zone also works)."""
+    """One chart of the pair with every given zone, drawn like Otto's TradingView charts (Dec 10):
+    grey 4H boxes, the liquidity each zone swept (line + red x), the zone it chains from
+    (lighter grey box up to where price reached it) and LQ resting in front (line + red x)."""
+    from matplotlib.patches import Rectangle
     zones = [zones] if isinstance(zones, d.Zone) else list(zones)
-    first = min(z.idx for z in zones)
-    view = df.iloc[max(0, min(first - 20, len(df) - 120)):].tail(200)   # old zones still show as bands
-    fills = []
+    first = min([z.idx for z in zones] + [z.chain_from.idx for z in zones if z.chain_from is not None]
+                + [z.sweep_idx for z in zones if z.sweep])
+    view = df.iloc[max(0, min(first - 10, len(df) - 120)):].tail(220)
+    off = len(df) - len(view)                 # df position -> chart x
+    x = lambda i: max(i - off, 0)
+    right = len(view) + max(8, len(view) // 6)  # empty space on the right, like TradingView
+    fig, axes = mpf.plot(view, type="candle", style=STYLE, figsize=(12, 6), title=symbol.replace("_", ""),
+                         ylabel="", axisoff=True, returnfig=True, xlim=(-1, right))
+    ax = axes[0]
+    span = view["high"].max() - view["low"].min()
+
+    def box(i0, i1, lo, hi, alpha=1.0, label=None):
+        ax.add_patch(Rectangle((x(i0) - 0.5, lo), x(i1) - x(i0) + 0.5, hi - lo, facecolor=BOX_FILL,
+                               edgecolor=BOX_EDGE, lw=0.7, alpha=alpha, zorder=0))
+        if label:
+            ax.text(x(i1) - 1, (lo + hi) / 2, label, ha="right", va="center", fontsize=10,
+                    style="italic", fontweight="bold", color=LABEL_GREY, zorder=3)
+
+    def liq(i0, i1, price, below):
+        ax.plot([x(i0), x(i1)], [price, price], color=LINE_GREY, lw=0.8, zorder=2)
+        ax.text((x(i0) + x(i1)) / 2, price + (-1 if below else 1) * span * 0.012, "x", color=X_RED,
+                ha="center", va="top" if below else "bottom", fontsize=9, style="italic", zorder=3)
+
     for z in zones:
-        col = ZONE_GREY
-        where = view.index >= z.time
-        if len(zones) == 1:
-            fills.append(dict(y1=z.range_bottom, y2=z.range_top, where=where, alpha=0.08, color=col))
-        fills.append(dict(y1=z.bottom, y2=z.top, where=where, alpha=0.25, color=col))
-    lines = [[(view.index[max(0, view.index.searchsorted(df.index[z.lq_idx]))], z.lq_price), (view.index[-1], z.lq_price)]
-             for z in zones if z.lq and df.index[z.lq_idx] >= view.index[0]]
-    extra = dict(alines=dict(alines=lines, colors="#c62828", linewidths=1.0, linestyle="--")) if lines else {}
-    mpf.plot(view, type="candle", style=STYLE, fill_between=fills, figsize=(12, 6), **extra,
-             title=symbol.replace("_", ""), ylabel="", axisoff=True,
-             savefig=dict(fname=out, dpi=110, bbox_inches="tight", facecolor="#ffffff"))
+        bear = z.direction == "bearish"
+        if z.chain_from is not None:
+            o = z.chain_from
+            box(o.idx, max(z.chain_touch, o.idx + 1), o.bottom, o.top, alpha=0.8)
+        if z.sweep and z.sweep_at >= 0:
+            liq(z.sweep_idx, z.sweep_at, z.sweep_price, below=not bear)
+        if z.lq and z.lq_idx >= 0:
+            liq(z.lq_idx, min(len(df) - 1, z.lq_idx + 12), z.lq_price, below=not bear)
+        box(z.idx, len(df) + max(6, len(view) // 8), z.bottom, z.top, label="4H")
+    fig.savefig(out, dpi=110, bbox_inches="tight", facecolor="#ffffff")
+    import matplotlib.pyplot as plt
+    plt.close(fig)
     return out
 
 
