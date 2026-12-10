@@ -43,6 +43,7 @@ class Zone:
     chain: bool = False
     bos: bool = False
     extreme: bool = False    # sits at a structural swing high/low (Otto, Dec 10: the cleaner zones)
+    extreme_idx: int | None = None   # candle of that swing extreme
     invalid_idx: int | None = None   # price traded past the far edge (Otto, Dec 10: only this kills a zone)
     sweep_idx: int = -1      # the liquidity high/low the zone swept (for the chart)
     sweep_price: float = 0.0
@@ -123,18 +124,22 @@ def add_edges(df: pd.DataFrame, zones: list[Zone], liq) -> None:
                 z.range_top, z.range_bottom = z.top, z.bottom
 
 
-EXTREME_TOL = 2   # swing extreme may be up to this many candles before C1
+EXTREME_TOL = 4   # swing extreme may be up to this many candles before C1 (Dec 10: USDCAD 23 Nov box sat 3 back)
 
 
 def extend_to_extreme(df: pd.DataFrame, zones: list[Zone], swings) -> None:
     """Otto's box runs up to the swing high (supply) / down to the swing low (demand) that
-    started the leg. Zones at such a swing are marked extreme."""
+    started the leg. Zones at such a swing are marked extreme. The swing must still be the
+    start of the same leg: no opposite swing between it and C1."""
     for z in zones:
         kind = "high" if z.direction == "bearish" else "low"
-        s = [x for x in swings if x[2] == kind and z.idx - EXTREME_TOL <= x[0] <= z.end_idx + 1]
+        opp = "low" if kind == "high" else "high"
+        s = [x for x in swings if x[2] == kind and z.idx - EXTREME_TOL <= x[0] <= z.end_idx + 1
+             and not any(y[2] == opp and x[0] < y[0] < z.idx for y in swings)]
         if not s:
             continue
         z.extreme = True
+        z.extreme_idx = min(x[0] for x in s)
         if kind == "high":
             z.top = max(z.top, max(x[3] for x in s))
             z.range_top = max(z.range_top, z.top)
@@ -219,7 +224,7 @@ def mark_sweeps(df: pd.DataFrame, zones: list[Zone], liq) -> None:
     Bullish mirrors with lows."""
     h, l = df["high"].to_numpy(), df["low"].to_numpy()
     for z in zones:
-        i = z.idx
+        i = min(z.idx, z.extreme_idx if z.extreme_idx is not None else z.idx)   # sweep can be made at the swing extreme
         w = max(0, i - SWEEP_WINDOW)
         side = "high" if z.direction == "bearish" else "low"
         for (k, s, price) in reversed(liq):

@@ -284,6 +284,7 @@ GROUND_TRUTH = {
     "US500": [("bearish", "2026-11-14"), ("bullish", "2026-11-25")],
     "US100": [("bearish", "2026-12-03"), ("bullish", "2026-11-25")],
     "US30": [("bearish", "2026-12-05"), ("bullish", "2026-11-25")],
+    "USD_CAD": [("bearish", "2026-11-23")],   # Dec 10 (Otto): sweep supply at the 23 Nov swing high, missed before
 }
 KNOWN_MISSES = {("XAU_USD", "2026-11-17"), ("US500", "2026-11-14")}   # feed differs from Otto's broker
 
@@ -307,7 +308,7 @@ def test_ground_truth_dec9():
             found += hit
             if (sym, day) not in KNOWN_MISSES:
                 assert hit, f"{sym} {dirn} {day} not found"
-    assert found >= 10
+    assert found >= 11
 
 
 def test_side_feed_only_sweep_and_chain_and_silent():
