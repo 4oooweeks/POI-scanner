@@ -328,7 +328,7 @@ def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
             liq(z.sweep_idx, z.sweep_at, z.sweep_price, below=not bear)
         if z.lq and z.lq_idx >= 0:
             liq(z.lq_idx, min(len(df) - 1, z.lq_idx + 12), z.lq_price, below=not bear)
-        box(z.idx, len(df) + max(6, len(view) // 8), z.bottom, z.top, label="4H")
+        box(min(z.idx, z.extreme_idx if z.extreme_idx is not None else z.idx), len(df) + max(6, len(view) // 8), z.bottom, z.top, label="4H")
     fig.savefig(out, dpi=110, bbox_inches="tight", facecolor="#ffffff")
     import matplotlib.pyplot as plt
     plt.close(fig)
