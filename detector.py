@@ -42,6 +42,8 @@ class Zone:
     sweep: bool = False
     chain: bool = False
     bos: bool = False
+    extreme: bool = False    # sits at a structural swing high/low (Otto, Dec 10: the cleaner zones)
+    invalid_idx: int | None = None   # price traded past the far edge (Otto, Dec 10: only this kills a zone)
     lq: bool = False         # liquidity resting in front of the zone (Dec 9, HP confluence)
     lq_idx: int = -1
     lq_price: float = 0.0
@@ -114,6 +116,37 @@ def add_edges(df: pd.DataFrame, zones: list[Zone], liq) -> None:
                 z.range_top = max(z.top, h[k:z.idx + 1].max())
             if z.range_top - z.range_bottom > RANGE_MAX * rng[z.idx]:
                 z.range_top, z.range_bottom = z.top, z.bottom
+
+
+EXTREME_TOL = 2   # swing extreme may be up to this many candles before C1
+
+
+def extend_to_extreme(df: pd.DataFrame, zones: list[Zone], swings) -> None:
+    """Otto's box runs up to the swing high (supply) / down to the swing low (demand) that
+    started the leg. Zones at such a swing are marked extreme."""
+    for z in zones:
+        kind = "high" if z.direction == "bearish" else "low"
+        s = [x for x in swings if x[2] == kind and z.idx - EXTREME_TOL <= x[0] <= z.end_idx + 1]
+        if not s:
+            continue
+        z.extreme = True
+        if kind == "high":
+            z.top = max(z.top, max(x[3] for x in s))
+            z.range_top = max(z.range_top, z.top)
+        else:
+            z.bottom = min(z.bottom, min(x[3] for x in s))
+            z.range_bottom = min(z.range_bottom, z.bottom)
+
+
+def mark_invalidation(df: pd.DataFrame, zones: list[Zone]) -> None:
+    """Dead once price trades past the far edge, even by a tick: above a supply zone's top,
+    below a demand zone's bottom. Wicks into the zone do not kill it."""
+    h, l = df["high"].to_numpy(), df["low"].to_numpy()
+    for z in zones:
+        for j in range(z.end_idx + 3, len(df)):
+            if (h[j] > z.top) if z.direction == "bearish" else (l[j] < z.bottom):
+                z.invalid_idx = j
+                break
 
 
 def drop_small(df: pd.DataFrame, zones: list[Zone]) -> list[Zone]:
@@ -279,7 +312,10 @@ def detect(df: pd.DataFrame) -> list[Zone]:
     liq = liquidity_levels(df)
     zones = merge_stacked(find_fvg_zones(df))
     add_edges(df, zones, liq)
+    swings = structure_swings(df)
+    extend_to_extreme(df, zones, swings)
     zones = drop_small(df, zones)
+    mark_invalidation(df, zones)
     mark_mitigation(df, zones)
     mark_sweeps(df, zones, liq)
     mark_lq_front(df, zones, liq)

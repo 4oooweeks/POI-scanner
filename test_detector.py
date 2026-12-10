@@ -116,7 +116,8 @@ def test_tiny_zone_ignored():
         (1.0960, 1.0975, 1.0955, 1.0970),
     ]
     zones = d.detect(make(rows))
-    assert not any(z.idx == 5 for z in zones)
+    # Dec 10: a tiny C1 at a swing extreme grows to Otto's box (up to the swing high); otherwise dropped
+    assert all(z.extreme and z.top == 1.1030 for z in zones if z.idx == 5)
 
 
 def test_refined_covers_gap_candle_wick_and_range_covers_push():
@@ -240,15 +241,6 @@ def test_late_github_runs_still_handle_the_close():
     assert (t.hour, k) == (0, "daily")
 
 
-def test_daily_update_keeps_only_clean_zones():
-    import scanner
-    from types import SimpleNamespace as Z
-    hp, bos, far = Z(idx=1, confluences=["sweep", "BOS"]), Z(idx=2, confluences=["BOS"]), Z(idx=3, confluences=["chain"])
-    rows = [("EUR_USD", far, "refined", 4.0), ("GBP_USD", bos, "refined", 1.0), ("EUR_USD", hp, "refined", 2.0),
-            ("EUR_USD", hp, "range", 1.5)]
-    assert scanner.clean_zones(rows) == [("EUR_USD", hp, "refined"), ("EUR_USD", far, "refined")]
-
-
 def test_pair_groups_eur_then_usd():
     import scanner
     items = [("GBPUSD", 1), ("EURJPY", 2), ("AUDNZD", 3), ("EURUSD", 4), ("XAUUSD", 5)]
@@ -266,3 +258,50 @@ def test_lq_in_front_of_supply_zone():
     d.mark_lq_front(df, [z], d.liquidity_levels(df))
     assert z.lq and z.lq_price == 9.8
     assert "LQ" in z.confluences
+
+
+# Otto's ground truth, Dec 9 NY close (screenshots): invalidation, extremes, 2 per side
+def test_zone_dies_only_past_far_edge():
+    rows = [(1.10, 1.1030, 1.0990, 1.1000)] * 3 + [
+        (1.1000, 1.1040, 1.0995, 1.1035),  # 3: swing high
+        (1.1035, 1.1038, 1.0990, 1.0992),  # 4: C1
+        (1.0992, 1.0994, 1.0960, 1.0962),
+        (1.0962, 1.0975, 1.0940, 1.0950),  # 6: C3 high 1.0975 < C1 low 1.0990
+        (1.0950, 1.1030, 1.0945, 1.0990),  # 7: wicks deep into the zone: still alive
+        (1.0990, 1.0995, 1.0950, 1.0955),
+    ]
+    z = next(z for z in d.detect(make(rows)) if z.direction == "bearish")
+    assert z.extreme and z.top == 1.1040 and z.invalid_idx is None
+    z2 = next(z for z in d.detect(make(rows + [(1.0955, 1.1041, 1.0950, 1.1000)])) if z.direction == "bearish")
+    assert z2.invalid_idx == 9      # traded 1 pip past the top
+
+
+# Otto's own 4H boxes on Dec 9 2026 NY close (his screenshots). Each daily correction adds rows here.
+GROUND_TRUTH = {
+    "EUR_USD": [("bearish", "2026-12-01")],
+    "GBP_USD": [("bearish", "2026-11-27"), ("bearish", "2026-12-01"), ("bullish", "2026-12-04")],
+    "XAU_USD": [("bearish", "2026-11-17"), ("bullish", "2026-12-01")],
+    "US500": [("bearish", "2026-11-14"), ("bullish", "2026-11-25")],
+    "US100": [("bearish", "2026-12-03"), ("bullish", "2026-11-25")],
+    "US30": [("bearish", "2026-12-05"), ("bullish", "2026-11-25")],
+}
+KNOWN_MISSES = {("XAU_USD", "2026-11-17"), ("US500", "2026-11-14")}   # feed differs from Otto's broker
+
+
+def test_ground_truth_dec9():
+    import scanner
+    from pathlib import Path
+    here = Path(__file__).parent / "tests_data" / "gt_2026-12-09"
+    found = 0
+    for sym, boxes in GROUND_TRUTH.items():
+        df = pd.read_csv(here / f"{sym}.csv", index_col=0, parse_dates=True)
+        df.index = pd.to_datetime(df.index, utc=True).tz_convert("America/New_York")
+        df = df[df.index < "2026-12-09 21:00-05:00"]
+        picks = scanner.daily_pois(df)
+        for dirn, day in boxes:
+            hit = any(z.direction == dirn and abs((z.time.tz_localize(None).normalize() - pd.Timestamp(day)).days) <= 3
+                      for z in picks)
+            found += hit
+            if (sym, day) not in KNOWN_MISSES:
+                assert hit, f"{sym} {dirn} {day} not found"
+    assert found >= 10

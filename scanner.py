@@ -398,16 +398,27 @@ def pair_groups(items: list[tuple[str, Path]]) -> list[tuple[str, list]]:
     return [(k, v) for k, v in groups.items() if v]
 
 
-def clean_zones(rows: list[tuple[str, d.Zone, str, float]]) -> list[tuple[str, d.Zone, str]]:
-    """The cleanest live 4H POIs for the daily update: untouched refined zones with a sweep or chain,
-    at any distance (older zones count too), one per zone, closest first."""
-    seen, out = set(), []
-    for sym, z, kind, dist in sorted(rows, key=lambda r: r[3]):
-        if kind != "refined" or not HP_CONFLUENCES & set(z.confluences) or (sym, z.idx) in seen:
+PER_SIDE = 2   # Otto, Dec 10: up to 2 supply zones above and 2 demand zones below
+
+
+def daily_pois(df: pd.DataFrame) -> list[d.Zone]:
+    """Otto's POIs of interest (rules from his Dec 9 ground-truth charts): zones with a confluence
+    that price has not traded past (far edge), on the right side of price or price inside,
+    the nearest PER_SIDE on each side; swing-extreme zones listed first."""
+    last = float(df["close"].iloc[-1])
+    out = []
+    for z in d.detect(df):
+        if z.score == 0 or z.invalid_idx is not None or z.end_idx + 2 >= len(df) - 1:
             continue
-        seen.add((sym, z.idx))
-        out.append((sym, z, kind))
-    return out
+        if (z.direction == "bearish" and z.top < last) or (z.direction == "bullish" and z.bottom > last):
+            continue
+        dist = max((z.bottom - last) if z.direction == "bearish" else (last - z.top), 0.0)
+        out.append((dist, z))
+    pick = []
+    for side in ("bearish", "bullish"):
+        near = sorted((o for o in out if o[1].direction == side), key=lambda o: o[0])[:PER_SIDE]
+        pick += [z for _, z in sorted(near, key=lambda o: (not o[1].extreme, o[0]))]
+    return pick
 
 
 def nearest(df: pd.DataFrame) -> list[tuple[d.Zone, float]]:
@@ -574,10 +585,8 @@ def main() -> None:
             continue
         if kind == "daily":  # Otto (Dec 8): one greeting line + charts of the cleanest zones, no text list
             try:
-                # Otto (Dec 8): every high-probability zone, any distance, also from previous days
-                rows = [(s, z, "refined", dist) for s, df in markets for z, dist in nearest(df)]
                 frames = dict(markets)
-                picks = clean_zones(rows)
+                picks = [(s, z, "refined") for s, df in markets for z in daily_pois(df)]
                 by_pair = {}
                 for s, z, _ in picks:   # one chart per pair with all its zones
                     by_pair.setdefault(s, []).append(z)
