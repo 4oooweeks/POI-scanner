@@ -369,7 +369,7 @@ GROUPS = {
     "crypto": ("TELEGRAM_TOKEN_CRYPTO", "utc"),
     "side": ("TELEGRAM_TOKEN_SIDE", "ny"),         # Dec 10 (Otto): every other FX pair, watch-only
 }
-# Side feed: no push, no daily album, only sweep + chain zones. Falls back to the main bot
+# Side feed: buzzes, no daily album, only sweep + chain zones. Falls back to the main bot
 # (captions start with "Side") until a TELEGRAM_TOKEN_SIDE secret exists.
 SIDE_GROUPS = {"side"}
 SIDE_FALLBACK = "TELEGRAM_TOKEN"
@@ -552,7 +552,7 @@ def main() -> None:
         if not token and not a.dry_run:
             print(f"[{group}] no {secret} secret yet: skipped")
             continue
-        silent = kind == "4h" or side   # side feed never buzzes the phone
+        silent = kind == "4h" and not side   # Dec 10 (Otto): side alerts DO buzz the phone
         if a.dry_run:
             send = lambda text, png: print("-", text, png)
             say = lambda text: print("=", text)
@@ -603,7 +603,7 @@ def main() -> None:
             if a.dry_run:
                 print("=", text)
             else:
-                send_text(token, chat, text, silent=True)
+                send_text(token, chat, text)
         elif kind == "daily":  # Otto (Dec 8): one greeting line + charts of the cleanest zones, no text list
             try:
                 frames = dict(markets)

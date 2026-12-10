@@ -1,7 +1,7 @@
 # One market per line, written like EUR_USD. Lines starting with # are switched off.
 # Each [group] sends to its own Telegram bot:
 #   fx and indices -> TELEGRAM_TOKEN (CFD POI scanner bot), crypto -> TELEGRAM_TOKEN_CRYPTO
-#   side -> TELEGRAM_TOKEN_SIDE (falls back to TELEGRAM_TOKEN, always silent)
+#   side -> TELEGRAM_TOKEN_SIDE (falls back to TELEGRAM_TOKEN, buzzes)
 # Groups run top to bottom; indices last so a slow index feed never delays the others.
 # Dec 9 (Otto): trading 7 markets only: EURUSD, GBPUSD, XAUUSD, GER40, US500, US100, US30.
 
@@ -11,7 +11,7 @@ GBP_USD
 XAU_USD
 
 [side]
-# Dec 10 (Otto): every other FX pair, watch-only. Silent, sweep + chain zones only.
+# Dec 10 (Otto): every other FX pair, watch-only. Buzzes, sweep + chain zones only.
 # Log each alert in Notion (Edge Lab > 4H Sweep + Chain Test) as Paper. Don't trade these yet.
 AUD_CAD
 AUD_CHF
