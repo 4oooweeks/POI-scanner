@@ -13,7 +13,7 @@ on:
         type: choice
         options: [closest, daily, 4h, review, probe]
       group:
-        description: "only this group (fx, indices, crypto); empty = all"
+        description: "only this group (fx, indices, crypto, side); empty = all"
         default: ""
         type: string
 
@@ -61,6 +61,7 @@ jobs:
           OANDA_TOKEN: ${{ secrets.OANDA_TOKEN }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_TOKEN_CRYPTO: ${{ secrets.TELEGRAM_TOKEN_CRYPTO }}
+          TELEGRAM_TOKEN_SIDE: ${{ secrets.TELEGRAM_TOKEN_SIDE }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
       - name: Save alert memory
         if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe'

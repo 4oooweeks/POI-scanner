@@ -18,5 +18,6 @@ The next hourly run uses the new rules. Nothing else to restart.
 ## Alert groups
 `markets.txt` has three sections, each sent by its own Telegram bot:
 `[fx]` uses secret `TELEGRAM_TOKEN`, `[indices]` uses `TELEGRAM_TOKEN_INDICES`, `[crypto]` uses `TELEGRAM_TOKEN_CRYPTO`.
+`[side]` (every other FX pair, Dec 10) uses `TELEGRAM_TOKEN_SIDE`, or the main bot with a "Side" prefix until that secret exists. It never buzzes, shows only sweep + chain zones, and its daily briefing is one text list.
 All bots send to the same `TELEGRAM_CHAT_ID`. A group without its token secret is skipped.
 Crypto candles are 4H on UTC (00, 04, 08...), 7 days a week; FX and indices use New York closes.

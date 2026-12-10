@@ -292,6 +292,9 @@ def test_ground_truth_dec9():
     import scanner
     from pathlib import Path
     here = Path(__file__).parent / "tests_data" / "gt_2026-12-09"
+    if not here.exists():   # the CSVs are gitignored: never let a missing folder stop the live scan
+        import pytest
+        pytest.skip("Dec 9 ground-truth candles not in the repo")
     found = 0
     for sym, boxes in GROUND_TRUTH.items():
         df = pd.read_csv(here / f"{sym}.csv", index_col=0, parse_dates=True)
@@ -305,3 +308,16 @@ def test_ground_truth_dec9():
             if (sym, day) not in KNOWN_MISSES:
                 assert hit, f"{sym} {dirn} {day} not found"
     assert found >= 10
+
+
+def test_side_feed_only_sweep_and_chain_and_silent():
+    """Dec 10 (Otto): other FX pairs go to a quiet side feed with 4H sweep + chain zones only."""
+    import scanner
+    g = scanner.read_markets()
+    assert "USD_CHF" in g["side"] and "CAD_CHF" in g["side"]
+    assert not set(g["side"]) & set(g["fx"])          # main pairs never doubled up
+    z = d.Zone(idx=0, time=pd.Timestamp("2026-12-10"), direction="bullish", top=1.0, bottom=0.9)
+    z.sweep, z.chain = True, False
+    assert not scanner.side_zone(z)
+    z.chain = True
+    assert scanner.side_zone(z)

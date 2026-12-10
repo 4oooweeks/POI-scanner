@@ -249,7 +249,7 @@ def send_album(token: str, chat_id: str, items: list[tuple[str, Path]]) -> None:
             raise RuntimeError(f"Telegram sendMediaGroup failed: {r.text}")
 
 
-def send_text(token: str, chat_id: str, text: str) -> None:
+def send_text(token: str, chat_id: str, text: str, silent: bool = False) -> None:
     chunks, cur = [], ""
     for line in text.splitlines():  # Telegram limit is 4096 characters per message
         if len(cur) + len(line) + 1 > 4000:
@@ -259,7 +259,7 @@ def send_text(token: str, chat_id: str, text: str) -> None:
     chunks.append(cur)
     for c in filter(str.strip, chunks):
         r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
-                          data={"chat_id": chat_id, "text": c}, timeout=60)
+                          data={"chat_id": chat_id, "text": c, "disable_notification": silent}, timeout=60)
         if not r.ok:
             raise RuntimeError(f"Telegram sendMessage failed: {r.text}")
 
@@ -367,7 +367,17 @@ GROUPS = {
     "fx": ("TELEGRAM_TOKEN", "ny"),
     "indices": ("TELEGRAM_TOKEN", "ny"),          # same "CFD POI scanner" bot as FX
     "crypto": ("TELEGRAM_TOKEN_CRYPTO", "utc"),
+    "side": ("TELEGRAM_TOKEN_SIDE", "ny"),         # Dec 10 (Otto): every other FX pair, watch-only
 }
+# Side feed: no push, no daily album, only sweep + chain zones. Falls back to the main bot
+# (captions start with "Side") until a TELEGRAM_TOKEN_SIDE secret exists.
+SIDE_GROUPS = {"side"}
+SIDE_FALLBACK = "TELEGRAM_TOKEN"
+
+
+def side_zone(z: d.Zone) -> bool:
+    """Dec 10 (Otto): the side feed only shows 4H sweep + chain zones."""
+    return z.sweep and z.chain
 
 
 def read_markets(path: Path = HERE / "markets.txt") -> dict[str, list[str]]:
@@ -451,7 +461,7 @@ OANDA_NAMES = {"GER40": "DE30_EUR", "US500": "SPX500_USD", "US100": "NAS100_USD"
 
 def fetch_market(symbol: str, group: str, calendar: str, td_key: str | None) -> pd.DataFrame:
     oanda = os.environ.get("OANDA_TOKEN")
-    if oanda and group in ("fx", "indices"):
+    if oanda and group in ("fx", "indices", "side"):
         try:
             return fetch_oanda(OANDA_NAMES.get(symbol, symbol), oanda)
         except Exception as e:
@@ -471,11 +481,13 @@ def fetch_market(symbol: str, group: str, calendar: str, td_key: str | None) -> 
 
 # ---------- main ----------
 
-def scan(symbol: str, df: pd.DataFrame, state: dict, send) -> int:
+def scan(symbol: str, df: pd.DataFrame, state: dict, send, side: bool = False) -> int:
     zones = d.detect(df)
     last = float(df["close"].iloc[-1])
     sent, new = 0, []
     for z, kind, dist in d.alerts(df, zones):
+        if side and not side_zone(z):
+            continue
         key = alert_key(symbol, z, kind)
         if key in state:
             continue
@@ -494,7 +506,7 @@ def scan(symbol: str, df: pd.DataFrame, state: dict, send) -> int:
         state[key] = datetime.now(timezone.utc).isoformat(timespec="minutes")
         sent += 1
     if new:   # Otto (Dec 8): one image per pair with all its new zones, never the same chart twice
-        send(caption(symbol, new[0], "", 0, last), chart(df, new, symbol, Path(f"/tmp/{symbol}_alerts.png")))
+        send(("Side · " if side else "") + caption(symbol, new[0], "", 0, last), chart(df, new, symbol, Path(f"/tmp/{symbol}_alerts.png")))
     return sent
 
 
@@ -504,7 +516,7 @@ def main() -> None:
     ap.add_argument("--symbol", default="TEST")
     ap.add_argument("--dry-run", action="store_true", help="print alerts, send nothing, save nothing")
     ap.add_argument("--kind", choices=["auto", "daily", "4h", "closest"], default="auto")
-    ap.add_argument("--only", help="run one group only: fx, indices or crypto")
+    ap.add_argument("--only", help="run one group only: fx, indices, crypto or side")
     a = ap.parse_args()
 
     if a.csv:  # offline test
@@ -535,11 +547,12 @@ def main() -> None:
                 continue
             close_key, kind = lc[0].isoformat(), lc[1]
             print(f"[{group}] handling the {kind} close of {lc[0]:%Y-%m-%d %H:%M} UTC")
-        token = os.environ.get(secret)
+        side = group in SIDE_GROUPS
+        token = os.environ.get(secret) or (os.environ.get(SIDE_FALLBACK) if side else None)
         if not token and not a.dry_run:
             print(f"[{group}] no {secret} secret yet: skipped")
             continue
-        silent = kind == "4h"
+        silent = kind == "4h" or side   # side feed never buzzes the phone
         if a.dry_run:
             send = lambda text, png: print("-", text, png)
             say = lambda text: print("=", text)
@@ -550,7 +563,7 @@ def main() -> None:
 
         markets = []
         for s in symbols:
-            uses_td = not (os.environ.get("OANDA_TOKEN") and group in ("fx", "indices")) and s not in YAHOO and s not in DUKA
+            uses_td = not (os.environ.get("OANDA_TOKEN") and group in ("fx", "indices", "side")) and s not in YAHOO and s not in DUKA
             if td_key and calls and uses_td:
                 time.sleep(8)  # free plan: 8 requests a minute
             calls += 1
@@ -566,7 +579,7 @@ def main() -> None:
             for s_, df_ in markets:
                 df_.to_csv(out / f"{s_}.csv")
         if kind == "closest":  # on request: ranked list + charts of the 3 nearest, nothing marked as sent
-            rows = [(s, z, dist) for s, df in markets for z, dist in nearest(df)]
+            rows = [(s, z, dist) for s, df in markets for z, dist in nearest(df) if not side or side_zone(z)]
             text = closest_text(rows)
             print(text)
             say(text)
@@ -583,7 +596,15 @@ def main() -> None:
                 send(f"{s.replace('_', '')} 4H POI", chart(frames[s], zs, s, Path(f"/tmp/closest_{s}.png")))
             print(f"[{group}] closest: {len(rows)} live zones listed")
             continue
-        if kind == "daily":  # Otto (Dec 8): one greeting line + charts of the cleanest zones, no text list
+        if kind == "daily" and side:  # side feed: one quiet list of the nearest sweep + chain zones
+            rows = [(s, z, dist) for s, df in markets for z, dist in nearest(df) if side_zone(z)]
+            text = "Side pairs · sweep + chain\n" + closest_text(rows).split("\n", 1)[1]
+            print(text)
+            if a.dry_run:
+                print("=", text)
+            else:
+                send_text(token, chat, text, silent=True)
+        elif kind == "daily":  # Otto (Dec 8): one greeting line + charts of the cleanest zones, no text list
             try:
                 frames = dict(markets)
                 picks = [(s, z, "refined") for s, df in markets for z in daily_pois(df)]
@@ -602,7 +623,7 @@ def main() -> None:
                     state[alert_key(s, z, k)] = datetime.now(timezone.utc).isoformat(timespec="minutes")
             except Exception as e:  # a failed briefing must not stop the alerts
                 print(f"[{group}] briefing not sent: {e}")
-        total = sum(scan(s, df, state, send) for s, df in markets)
+        total = sum(scan(s, df, state, send, side) for s, df in markets)
         print(f"[{group}] {kind} run: {len(markets)} markets scanned, {total} new alerts")
         if close_key and not a.dry_run:
             state["_closes"][group] = close_key
