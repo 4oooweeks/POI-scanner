@@ -196,7 +196,7 @@ def test_markets_file_groups_and_crypto_schedule():
     from datetime import datetime, timezone
     import scanner
     g = scanner.read_markets()
-    assert g["fx"] == ["EUR_USD", "GBP_USD", "XAU_USD"] and "US500" in g["indices"] and "crypto" not in g
+    assert g["fx"] == ["EUR_USD", "GBP_USD", "XAU_USD", "USD_CAD"] and "US500" in g["indices"] and "crypto" not in g
     assert scanner.run_kind_crypto(datetime(2026, 12, 5, 0, 5, tzinfo=timezone.utc)) == "daily"  # Saturday too
     assert scanner.run_kind_crypto(datetime(2026, 12, 5, 8, 5, tzinfo=timezone.utc)) == "4h"
     assert scanner.run_kind_crypto(datetime(2026, 12, 5, 9, 5, tzinfo=timezone.utc)) is None

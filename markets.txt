@@ -3,12 +3,13 @@
 #   fx and indices -> TELEGRAM_TOKEN (CFD POI scanner bot), crypto -> TELEGRAM_TOKEN_CRYPTO
 #   side -> TELEGRAM_TOKEN_SIDE (falls back to TELEGRAM_TOKEN, buzzes)
 # Groups run top to bottom; indices last so a slow index feed never delays the others.
-# Dec 9 (Otto): trading 7 markets only: EURUSD, GBPUSD, XAUUSD, GER40, US500, US100, US30.
+# Dec 9 (Otto): trading 7 markets only: EURUSD, GBPUSD, XAUUSD, GER40, US500, US100, US30. Dec 10: + USDCAD.
 
 [fx]
 EUR_USD
 GBP_USD
 XAU_USD
+USD_CAD
 
 [side]
 # Dec 10 (Otto): every other FX pair, watch-only. Buzzes, sweep + chain zones only.
@@ -36,7 +37,6 @@ NZD_CAD
 NZD_CHF
 NZD_JPY
 NZD_USD
-USD_CAD
 USD_CHF
 USD_JPY
 
