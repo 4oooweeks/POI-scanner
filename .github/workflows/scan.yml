@@ -34,7 +34,7 @@ jobs:
       - run: pip install -r requirements.txt
       - run: python -m pytest -q       # never scan with rules that break your approved examples
       - if: github.event.inputs.kind == 'review'   # list every live alert, send nothing
-        run: python scanner.py --kind daily --dry-run --only fx
+        run: python scanner.py --kind daily --dry-run
         env:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
           CHART_DIR: review_charts
