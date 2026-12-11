@@ -635,7 +635,7 @@ def main() -> None:
     calls = 0
     pending = {}   # bot secret -> today's briefing charts, sent after all its groups are scanned
     for group, symbols in read_markets().items():
-        if a.only and group != a.only:
+        if a.only and group not in a.only.split(","):
             continue
         if group not in GROUPS:
             print(f"[{group}] unknown group, skipped")
