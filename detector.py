@@ -149,6 +149,26 @@ def extend_to_extreme(df: pd.DataFrame, zones: list[Zone], swings) -> None:
             z.range_bottom = min(z.range_bottom, z.bottom)
 
 
+INTERNAL_TOL = 2   # Dec 11 (Otto's XAUUSD 4H boxes): zones at a pullback (internal) high/low reach up to it too
+
+
+def extend_to_internal(df: pd.DataFrame, zones: list[Zone], liq) -> None:
+    """Zones not at a 4H swing extreme still run to the 2/2 fractal high (supply) / low (demand) of the
+    pullback they formed at, within INTERNAL_TOL candles of C1. Not marked extreme."""
+    for z in zones:
+        if z.extreme:
+            continue
+        kind = "high" if z.direction == "bearish" else "low"
+        s = [x for x in liq if x[1] == kind and z.idx - INTERNAL_TOL <= x[0] <= z.end_idx + 1]
+        if not s:
+            continue
+        z.extreme_idx = min(x[0] for x in s)
+        if kind == "high":
+            z.top = max(z.top, max(x[2] for x in s))
+        else:
+            z.bottom = min(z.bottom, min(x[2] for x in s))
+
+
 def mark_invalidation(df: pd.DataFrame, zones: list[Zone]) -> None:
     """Dead once price trades past the far edge, even by a tick: above a supply zone's top,
     below a demand zone's bottom. Wicks into the zone do not kill it."""
@@ -328,68 +348,71 @@ def to_daily(df: pd.DataFrame) -> pd.DataFrame:
     The day still forming is left out."""
     tz = str(getattr(df.index, "tz", "") or "")
     shift = pd.Timedelta("17h") if "New_York" in tz else pd.Timedelta(0)   # DST-safe: local wall clock
-    key = (df.index - shift).normalize() + (pd.Timedelta("1D") if shift else pd.Timedelta(0))   # label = trading day
+    key = (df.index - shift).tz_localize(None).normalize() + (pd.Timedelta("1D") if shift else pd.Timedelta(0))   # label = trading day
     day = df.groupby(key).agg({"open": "first", "high": "max", "low": "min", "close": "last"})
     step = df.index[1] - df.index[0] if len(df) > 1 else pd.Timedelta("4h")
-    if len(day) and (df.index[-1] + step - shift).normalize() == (df.index[-1] - shift).normalize():   # last day still forming
+    if len(day) and (df.index[-1] + step - shift).tz_localize(None).normalize() == (df.index[-1] - shift).tz_localize(None).normalize():   # last day still forming
         day = day.iloc[:-1]
     return day
 
 
-def internal_structure(day: pd.DataFrame) -> list[tuple[int, str, float, int]]:
+PULLBACK_MIN = 1.0   # Dec 11 (Otto's XAUUSD): a dealing-range low/high only counts once price has pulled
+                     # back at least this x the average daily range from it (a 1-candle blip is not structure)
+
+
+def internal_structure(day: pd.DataFrame) -> list[tuple[int, str, float, int, int]]:
     """Daily internal structure (Otto, Dec 11; basic SMC). Body closes only, wicks never break.
-    Bearish: the strong high holds; a close below the dealing-range low (lowest candle since the last
-    break, once price has pulled back from it) is a BOS and the highest candle between that low and the
-    break becomes the new strong high. Only a close above the strong high flips it bullish; the lowest
-    candle of the range becomes the strong low. Bullish mirrors.
+    Bearish: the strong high holds. The range low is the lowest candle since the last break; it is
+    formed once price pulls back PULLBACK_MIN x avg daily range from it. A close below the lowest low
+    since then (a wick lower moves the level, it doesn't break it) is a BOS, and the highest candle of
+    that pullback becomes the new strong high. Only a close above the strong high flips it bullish;
+    the lowest candle of the range becomes the strong low. Bullish mirrors.
     Returns events (index, trend after, strong level, strong candle, candle of the level that broke)."""
     h, l, c = day["high"].to_numpy(), day["low"].to_numpy(), day["close"].to_numpy()
+    atr = (day["high"] - day["low"]).rolling(ATR_PERIOD, min_periods=1).mean().to_numpy()
     trend, strong, strong_i = None, None, None
-    lo_i = hi_i = 0                      # extremes of the current dealing range
-    lo_ok = hi_ok = False                # price has pulled back from them (the swing is formed)
+    lo_i = hi_i = 0                      # where the current range low / high was made
+    lo_ok = hi_ok = False                # formed: price pulled back far enough from it
     out = []
     for j in range(1, len(day)):
-        # breaks first, on candles before j being the reference
-        if trend != "bullish" and (trend is None and hi_ok and c[j] > h[hi_i] or
-                                   trend == "bearish" and c[j] > strong):
-            brk = hi_i if trend is None else strong_i
-            trend, strong_i = "bullish", int(lo_i + l[lo_i:j + 1].argmin()) if trend is None else lo_i
-            strong = l[strong_i]
-            hi_i, hi_ok, lo_i, lo_ok = j, False, strong_i, True
-            out.append((j, trend, strong, strong_i, brk))
+        lo_lvl_i = lo_i + int(l[lo_i:j].argmin())   # wicks lower move the level
+        hi_lvl_i = hi_i + int(h[hi_i:j].argmax())
+        if trend == "bearish" and c[j] > strong or trend is None and hi_ok and c[j] > h[hi_lvl_i]:
+            brk = strong_i if trend == "bearish" else hi_lvl_i
+            k = lo_i + int(l[lo_i:j + 1].argmin()) if trend == "bearish" else int(l[:j + 1].argmin())   # strong low = lowest of the range
+            trend, strong, strong_i = "bullish", l[k], k
+            out.append((j, trend, strong, k, brk))
+            hi_i, hi_ok, lo_i, lo_ok = j, False, k, True
             continue
-        if trend != "bearish" and (trend is None and lo_ok and c[j] < l[lo_i] or
-                                   trend == "bullish" and c[j] < strong):
-            brk = lo_i if trend is None else strong_i
-            trend, strong_i = "bearish", hi_i
-            strong = h[strong_i]
-            lo_i, lo_ok, hi_i, hi_ok = j, False, strong_i, True
-            out.append((j, trend, strong, strong_i, brk))
+        if trend == "bullish" and c[j] < strong or trend is None and lo_ok and c[j] < l[lo_lvl_i]:
+            brk = strong_i if trend == "bullish" else lo_lvl_i
+            k = hi_i + int(h[hi_i:j + 1].argmax()) if trend == "bullish" else int(h[:j + 1].argmax())
+            trend, strong, strong_i = "bearish", h[k], k
+            out.append((j, trend, strong, k, brk))
+            lo_i, lo_ok, hi_i, hi_ok = j, False, k, True
             continue
-        if trend == "bearish" and lo_ok and c[j] < l[lo_i]:          # BOS down
-            brk, k = lo_i, lo_i + 1 + int(h[lo_i + 1:j + 1].argmax())   # pullback high after the low candle
+        if trend == "bearish" and lo_ok and c[j] < l[lo_lvl_i]:          # BOS down
+            k = lo_i + 1 + int(h[lo_i + 1:j + 1].argmax())   # top of the pullback
             strong, strong_i = h[k], k
+            out.append((j, trend, strong, k, lo_lvl_i))
             lo_i, lo_ok, hi_i = j, False, k
-            out.append((j, trend, strong, strong_i, brk))
             continue
-        if trend == "bullish" and hi_ok and c[j] > h[hi_i]:          # BOS up
-            brk, k = hi_i, hi_i + 1 + int(l[hi_i + 1:j + 1].argmin())
+        if trend == "bullish" and hi_ok and c[j] > h[hi_lvl_i]:          # BOS up
+            k = hi_i + 1 + int(l[hi_i + 1:j + 1].argmin())
             strong, strong_i = l[k], k
+            out.append((j, trend, strong, k, hi_lvl_i))
             hi_i, hi_ok, lo_i = j, False, k
-            out.append((j, trend, strong, strong_i, brk))
             continue
-        # extend the range extremes; a swing is formed once price trades back past that candle
-        # (once formed, a wick beyond does NOT move the level: only a body close breaks it)
-        if l[j] <= l[lo_i]:
-            if not lo_ok:
+        if not lo_ok:
+            if l[j] <= l[lo_i]:
                 lo_i = j
-        else:
-            lo_ok = True                 # a candle that fails to make a new low: the low is in
-        if h[j] >= h[hi_i]:
-            if not hi_ok:
+            elif h[lo_i + 1:j + 1].max() - l[lo_i] >= PULLBACK_MIN * atr[j]:
+                lo_ok = True
+        if not hi_ok:
+            if h[j] >= h[hi_i]:
                 hi_i = j
-        else:
-            hi_ok = True
+            elif h[hi_i] - l[hi_i + 1:j + 1].min() >= PULLBACK_MIN * atr[j]:
+                hi_ok = True
     return out
 
 
@@ -409,6 +432,7 @@ def detect(df: pd.DataFrame) -> list[Zone]:
     add_edges(df, zones, liq)
     swings = structure_swings(df)
     extend_to_extreme(df, zones, swings)
+    extend_to_internal(df, zones, liq)
     zones = drop_small(df, zones)
     mark_invalidation(df, zones)
     mark_mitigation(df, zones)

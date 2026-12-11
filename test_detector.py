@@ -356,3 +356,24 @@ def test_daily_internal_structure_matches_otto_eurusd():
     assert trend == "bearish" and abs(level - 1.0990) < 0.0010
     assert f"{day.index[k]:%Y-%m-%d}" == "2026-11-25" and f"{day.index[j]:%Y-%m-%d}" == "2026-12-01"
     assert d.daily_trend(df) == "bearish"
+
+
+def test_daily_internal_xauusd_dec10():
+    """Dec 11 (Otto's XAUUSD daily): internal strong = 9 Nov high ~4149 (a 1-candle blip on 17 Nov is
+    not structure), daily swing strong ~4696 (25 Aug). EURUSD: internal strong moves to ~1.0900 on 10 Dec."""
+    import scanner
+    from pathlib import Path
+    here = Path(__file__).parent / "tests_data" / "gt_2026-12-10"
+    if not here.exists():
+        import pytest
+        pytest.skip("Dec 10 candles not in the repo")
+    def days(sym):
+        h1 = pd.read_csv(here / f"{sym}_1h.csv", index_col=0)
+        h1.index = pd.to_datetime(h1.index, utc=True)
+        return d.to_daily(scanner.to_4h(h1, now=pd.Timestamp("2026-12-11 03:00", tz="UTC"))[["open", "high", "low", "close"]])
+    xau = days("XAU_USD")
+    ev = d.internal_structure(xau)
+    assert ev[-1][1] == "bearish" and abs(ev[-1][2] - 4149) < 5
+    assert any(abs(e[2] - 4696) < 5 for e in ev)
+    eur = d.internal_structure(days("EUR_USD"))
+    assert eur[-1][1] == "bearish" and abs(eur[-1][2] - 1.0900) < 0.0010
