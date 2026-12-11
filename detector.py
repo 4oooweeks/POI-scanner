@@ -338,7 +338,8 @@ def mark_chains(df: pd.DataFrame, zones: list[Zone], swings) -> None:
             touching = z.bottom <= old.top + tol and z.top >= old.bottom - tol
             # Dec 11 (Otto, CADJPY): the new zone must REACT off the old one. If price traded through
             # the old zone's far edge while building it, the old zone broke: no chain.
-            held = (h[a:b].max() <= old.top + tol) if z.direction == "bearish" else (l[a:b].min() >= old.bottom - tol)
+            held = (old.invalid_idx is None or old.invalid_idx >= b) and \
+                ((h[a:b].max() <= old.top) if z.direction == "bearish" else (l[a:b].min() >= old.bottom))   # any tick through = broken
             if reached and touching and held:
                 z.chain = True
                 z.chain_from = old
