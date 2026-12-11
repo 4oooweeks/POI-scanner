@@ -315,7 +315,8 @@ def mark_chains(df: pd.DataFrame, zones: list[Zone], swings) -> None:
     """New zone forms where price pulled back into an earlier same-direction zone
     (any age): during the pullback that built the new zone (from the last swing
     extreme up to the new zone's C2) price reached the old zone, and the two zones
-    touch or overlap. Both "reach" and "touch" allow CHAIN_TOLERANCE x avg range."""
+    touch or overlap, and the old zone held (price never went past its far edge). Both "reach"
+    and "touch" allow CHAIN_TOLERANCE x avg range."""
     h, l = df["high"].to_numpy(), df["low"].to_numpy()
     rng = (df["high"] - df["low"]).rolling(ATR_PERIOD, min_periods=1).mean().to_numpy()
     for z in zones:
@@ -335,7 +336,10 @@ def mark_chains(df: pd.DataFrame, zones: list[Zone], swings) -> None:
             else:
                 reached = l[a:b].min() <= old.top + tol
             touching = z.bottom <= old.top + tol and z.top >= old.bottom - tol
-            if reached and touching:
+            # Dec 11 (Otto, CADJPY): the new zone must REACT off the old one. If price traded through
+            # the old zone's far edge while building it, the old zone broke: no chain.
+            held = (h[a:b].max() <= old.top + tol) if z.direction == "bearish" else (l[a:b].min() >= old.bottom - tol)
+            if reached and touching and held:
                 z.chain = True
                 z.chain_from = old
                 hit = (h[a:b] >= old.bottom - tol) if z.direction == "bearish" else (l[a:b] <= old.top + tol)
