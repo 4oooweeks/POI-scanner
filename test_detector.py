@@ -196,7 +196,8 @@ def test_markets_file_groups_and_crypto_schedule():
     from datetime import datetime, timezone
     import scanner
     g = scanner.read_markets()
-    assert g["fx"] == ["EUR_USD", "GBP_USD", "XAU_USD", "USD_CAD"] and "US500" in g["indices"] and "crypto" not in g
+    assert g["fx"] == ["EUR_USD", "GBP_USD", "XAU_USD", "USD_CAD"] and "US500" in g["indices"] and "BTC_USD" in g["crypto"]
+    assert scanner.GROUPS["side"][0] == scanner.GROUPS["crypto"][0] == "TELEGRAM_TOKEN_CRYPTO"   # Dec 11
     assert scanner.run_kind_crypto(datetime(2026, 12, 5, 0, 5, tzinfo=timezone.utc)) == "daily"  # Saturday too
     assert scanner.run_kind_crypto(datetime(2026, 12, 5, 8, 5, tzinfo=timezone.utc)) == "4h"
     assert scanner.run_kind_crypto(datetime(2026, 12, 5, 9, 5, tzinfo=timezone.utc)) is None
@@ -401,3 +402,17 @@ def test_zone_that_did_its_job_is_dropped():
     df = scanner.to_4h(h1, now=pd.Timestamp("2026-12-11 03:00", tz="UTC")).tail(500)
     days = {f"{z.time:%m-%d}" for z in scanner.daily_pois(df) if z.direction == "bearish"}
     assert "12-01" not in days and "12-10" in days
+
+
+def test_hp_rank_orders_most_hp_first():
+    """Dec 11 (Otto): screenshots go out from most HP to least HP."""
+    import scanner
+    def zone(conf, trend):
+        z = d.Zone(idx=0, time=pd.Timestamp("2026-12-10"), direction="bearish", top=1.1, bottom=1.0)
+        z.sweep, z.chain, z.lq, z.bos = ("sweep" in conf), ("chain" in conf), ("LQ" in conf), ("BOS" in conf)
+        z.trend = trend
+        return z
+    a = scanner.hp_rank([zone({"BOS"}, "pro")])
+    b = scanner.hp_rank([zone({"sweep", "chain", "LQ"}, "counter")])
+    c = scanner.hp_rank([zone({"sweep", "chain", "LQ"}, "pro")])
+    assert c > b > a

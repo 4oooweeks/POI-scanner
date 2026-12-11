@@ -457,11 +457,11 @@ GROUPS = {
     "fx": ("TELEGRAM_TOKEN", "ny"),
     "indices": ("TELEGRAM_TOKEN", "ny"),          # same "CFD POI scanner" bot as FX
     "crypto": ("TELEGRAM_TOKEN_CRYPTO", "utc"),
-    "side": ("TELEGRAM_TOKEN_SIDE", "ny"),         # Dec 10 (Otto): every other FX pair, watch-only
+    "side": ("TELEGRAM_TOKEN_CRYPTO", "ny"),       # Dec 11 (Otto): other FX pairs moved to the crypto bot
 }
 # Side feed: buzzes, no daily album, only sweep + chain zones. Falls back to the main bot
 # (captions start with "Side") until a TELEGRAM_TOKEN_SIDE secret exists.
-SIDE_GROUPS = {"side"}
+SIDE_GROUPS = {"side", "crypto"}   # Dec 11: the crypto bot shows "pairs of interest" = sweep + chain zones
 SIDE_FALLBACK = "TELEGRAM_TOKEN"
 
 
@@ -496,6 +496,20 @@ def pair_groups(items: list[tuple[str, Path]]) -> list[tuple[str, list]]:
         key = "EUR" if cap.startswith("EUR") else "USD" if cap.endswith("USD") else "Other"
         groups[key].append((cap, png))
     return [(k, v) for k, v in groups.items() if v]
+
+
+HP_SET = ("sweep", "chain", "LQ")
+
+
+def hp_rank(zones, df: pd.DataFrame | None = None) -> tuple:
+    """Dec 11 (Otto): charts go out from most HP to least HP. A pair ranks by its best zone:
+    HP confluences (sweep, chain, LQ in front), then pro-trend, then all confluences, then nearest."""
+    last = float(df["close"].iloc[-1]) if df is not None else 0.0
+    rng = d.avg_range(df) if df is not None else 1.0
+    def key(z):
+        dist = max((z.bottom - last) if z.direction == "bearish" else (last - z.top), 0.0) / rng if df is not None else 0
+        return (sum(c in HP_SET for c in z.confluences), z.trend == "pro", z.score, -dist)
+    return max(key(z) for z in zones)
 
 
 PER_SIDE = 2   # Otto, Dec 10: up to 2 supply zones above and 2 demand zones below
@@ -619,6 +633,7 @@ def main() -> None:
     td_key = os.environ.get("TWELVEDATA_KEY")
     chat_env = os.environ.get("TELEGRAM_CHAT_ID")
     calls = 0
+    pending = {}   # bot secret -> today's briefing charts, sent after all its groups are scanned
     for group, symbols in read_markets().items():
         if a.only and group != a.only:
             continue
@@ -692,43 +707,42 @@ def main() -> None:
             if not a.dry_run:
                 log_sent(state, secret)
             continue
-        if kind == "daily" and side:  # side feed: one quiet list of the nearest sweep + chain zones
-            rows = [(s, z, dist) for s, df in markets for z, dist in nearest(df) if side_zone(z)]
-            text = "Side pairs · sweep + chain\n" + closest_text(rows).split("\n", 1)[1]
-            print(text)
-            if a.dry_run:
-                print("=", text)
-            else:
-                send_text(token, chat, text)
-        elif kind == "daily":  # Otto (Dec 8): one greeting line + charts of the cleanest zones, no text list
+        if kind == "daily":  # Otto (Dec 8/11): date line + one chart per pair, most HP first, per bot
             try:
                 frames = dict(markets)
-                picks = [(s, z, "refined") for s, df in markets for z in daily_pois(df)]
+                picks = [(s, z, "refined") for s, df in markets for z in daily_pois(df) if not side or side_zone(z)]
                 by_pair = {}
                 for s, z, _ in picks:   # one chart per pair with all its zones
                     by_pair.setdefault(s, []).append(z)
-                items = [(s.replace("_", ""), chart(frames[s], zs, s, Path(f"/tmp/brief_{s}.png")))
-                         for s, zs in by_pair.items()]
-                day = today_sydney().isoformat()
-                if items and state.get("_header_day", {}).get(secret) != day:   # one date line a day per chat
-                    say(date_header(today_sydney()))
-                    if not a.dry_run:
-                        state.setdefault("_header_day", {})[secret] = day
-                for name, group_items in pair_groups(items):   # Otto: EURxxx together, xxxUSD together
-                    if a.dry_run:
-                        print("album", name, [cap for cap, _ in group_items])
-                    else:
-                        send_album(token, chat, group_items)
+                bot = pending.setdefault(secret, {"token": token, "chat": None if a.dry_run else chat, "items": []})
+                bot["items"] += [(hp_rank(zs, frames[s]), s.replace("_", ""), chart(frames[s], zs, s, Path(f"/tmp/brief_{s}.png")))
+                                 for s, zs in by_pair.items()]
                 for s, z, k in picks:   # already shown today: don't send them again as alerts
                     state[alert_key(s, z, k)] = datetime.now(timezone.utc).isoformat(timespec="minutes")
             except Exception as e:  # a failed briefing must not stop the alerts
-                print(f"[{group}] briefing not sent: {e}")
+                print(f"[{group}] briefing not built: {e}")
         total = sum(scan(s, df, state, send, side) for s, df in markets)
         print(f"[{group}] {kind} run: {len(markets)} markets scanned, {total} new alerts")
         if close_key and not a.dry_run:
             state["_closes"][group] = close_key
         if not a.dry_run:
             log_sent(state, secret)
+    for secret, bot in pending.items():   # each bot's briefing in one go, across its groups
+        items = [(cap, png) for _, cap, png in sorted(bot["items"], key=lambda t: t[0], reverse=True)]
+        if not items:
+            continue
+        day = today_sydney().isoformat()
+        try:
+            if a.dry_run:
+                print("=", date_header(today_sydney()), "\nalbum", [cap for cap, _ in items])
+                continue
+            if state.get("_header_day", {}).get(secret) != day:   # one date line a day per chat
+                send_text(bot["token"], bot["chat"], date_header(today_sydney()))
+                state.setdefault("_header_day", {})[secret] = day
+            send_album(bot["token"], bot["chat"], items)
+        except Exception as e:
+            print(f"[{secret}] briefing not sent: {e}")
+        log_sent(state, secret)
     if not a.dry_run:
         save_state(state)
 

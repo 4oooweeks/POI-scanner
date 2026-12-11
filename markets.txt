@@ -1,7 +1,7 @@
 # One market per line, written like EUR_USD. Lines starting with # are switched off.
-# Each [group] sends to its own Telegram bot:
-#   fx and indices -> TELEGRAM_TOKEN (CFD POI scanner bot), crypto -> TELEGRAM_TOKEN_CRYPTO
-#   side -> TELEGRAM_TOKEN_SIDE (falls back to TELEGRAM_TOKEN, buzzes)
+# Each [group] sends to its own Telegram bot (Dec 11, Otto):
+#   fx and indices -> TELEGRAM_TOKEN ("MAIN WATCHLIST" bot: Otto's 8 markets)
+#   side and crypto -> TELEGRAM_TOKEN_CRYPTO (every other FX pair + crypto, sweep + chain zones only)
 # Groups run top to bottom; indices last so a slow index feed never delays the others.
 # Dec 9 (Otto): trading 7 markets only: EURUSD, GBPUSD, XAUUSD, GER40, US500, US100, US30. Dec 10: + USDCAD.
 
@@ -41,7 +41,17 @@ USD_CHF
 USD_JPY
 
 [crypto]
-# switched off Dec 9 (Otto trades 7 markets only)
+# Dec 11 (Otto): back on, on the crypto bot with the other FX pairs. UTC 4H candles, 7 days a week.
+BTC_USD
+ETH_USD
+XRP_USD
+BNB_USD
+SOL_USD
+DOGE_USD
+ADA_USD
+TRX_USD
+LINK_USD
+AVAX_USD
 
 [indices]
 # Prices from Dukascopy index CFDs (nearly 24h, like your broker's charts)
