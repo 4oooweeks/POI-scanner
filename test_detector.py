@@ -377,3 +377,11 @@ def test_daily_internal_xauusd_dec10():
     assert any(abs(e[2] - 4696) < 5 for e in ev)
     eur = d.internal_structure(days("EUR_USD"))
     assert eur[-1][1] == "bearish" and abs(eur[-1][2] - 1.0900) < 0.0010
+
+
+def test_date_header():
+    """Dec 11 (Otto): the briefing starts with the date."""
+    import scanner, datetime as dt
+    assert scanner.date_header(dt.date(2026, 12, 11)) == "POIs for 11th of December"
+    assert scanner.date_header(dt.date(2026, 12, 1)) == "POIs for 1st of December"
+    assert scanner.date_header(dt.date(2026, 12, 22)) == "POIs for 22nd of December"

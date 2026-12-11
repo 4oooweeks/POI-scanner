@@ -215,6 +215,62 @@ def telegram_chat_id(token: str) -> str:
     sys.exit(f"No chat found: send @{me['result']['username']} a message in Telegram, then run again.")
 
 
+SENT: list[int] = []   # message ids sent this group run (Dec 11, Otto: yesterday's POIs get deleted)
+
+
+def _keep(r) -> None:
+    res = r.json().get("result")
+    for m in res if isinstance(res, list) else [res]:
+        if isinstance(m, dict) and "message_id" in m:
+            SENT.append(m["message_id"])
+
+
+def delete_messages(token: str, chat_id: str, ids: list[int]) -> int:
+    """Telegram lets a bot delete its own messages up to 48h old; older ones are skipped quietly."""
+    gone = 0
+    for i in range(0, len(ids), 100):
+        r = requests.post(f"https://api.telegram.org/bot{token}/deleteMessages",
+                          data={"chat_id": chat_id, "message_ids": json.dumps(ids[i:i + 100])}, timeout=60)
+        gone += len(ids[i:i + 100]) if r.ok else 0
+        if not r.ok:
+            print(f"delete failed: {r.text[:200]}")
+    return gone
+
+
+SYDNEY = "Australia/Sydney"
+MAX_AGE_H = 40   # delete earlier than Telegram's 48h limit so weekends don't leave charts behind
+
+
+def today_sydney():
+    from zoneinfo import ZoneInfo
+    return datetime.now(ZoneInfo(SYDNEY)).date()
+
+
+def date_header(day) -> str:
+    """Dec 11 (Otto): 'POIs for 11th of December' before the charts."""
+    n = day.day
+    suf = "th" if 11 <= n % 100 <= 13 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+    return f"POIs for {n}{suf} of {day:%B}"
+
+
+def clean_chat(token: str, chat_id: str, state: dict, secret: str, daily: bool) -> None:
+    """At the daily briefing remove every POI message from earlier days; on any run remove ones near 48h."""
+    log = state.setdefault("_msgs", {}).setdefault(secret, [])
+    today, now = today_sydney().isoformat(), datetime.now(timezone.utc)
+    old = [m for m in log if (daily and m["day"] < today)
+           or (now - datetime.fromisoformat(m["at"])).total_seconds() > MAX_AGE_H * 3600]
+    if old:
+        print(f"deleting {delete_messages(token, chat_id, [m['id'] for m in old])} of {len(old)} old messages")
+        state["_msgs"][secret] = [m for m in log if m not in old]
+
+
+def log_sent(state: dict, secret: str) -> None:
+    now = datetime.now(timezone.utc).isoformat(timespec="minutes")
+    state.setdefault("_msgs", {}).setdefault(secret, []).extend(
+        {"id": i, "day": today_sydney().isoformat(), "at": now} for i in SENT)
+    SENT.clear()
+
+
 def send_photo(token: str, chat_id: str, caption: str, png: Path, silent: bool) -> None:
     with open(png, "rb") as f:
         r = requests.post(f"https://api.telegram.org/bot{token}/sendPhoto",
@@ -222,6 +278,7 @@ def send_photo(token: str, chat_id: str, caption: str, png: Path, silent: bool) 
                           files={"photo": f}, timeout=60)
     if not r.ok:
         raise RuntimeError(f"Telegram sendPhoto failed: {r.text}")
+    _keep(r)
 
 
 def send_album(token: str, chat_id: str, items: list[tuple[str, Path]]) -> None:
@@ -247,6 +304,7 @@ def send_album(token: str, chat_id: str, items: list[tuple[str, Path]]) -> None:
             time.sleep(r.json().get("parameters", {}).get("retry_after", 30))
         if not r.ok:
             raise RuntimeError(f"Telegram sendMediaGroup failed: {r.text}")
+        _keep(r)
 
 
 def send_text(token: str, chat_id: str, text: str, silent: bool = False) -> None:
@@ -262,6 +320,7 @@ def send_text(token: str, chat_id: str, text: str, silent: bool = False) -> None
                           data={"chat_id": chat_id, "text": c, "disable_notification": silent}, timeout=60)
         if not r.ok:
             raise RuntimeError(f"Telegram sendMessage failed: {r.text}")
+        _keep(r)
 
 
 # ---------- alert text + chart ----------
@@ -589,6 +648,10 @@ def main() -> None:
             say = lambda text: print("=", text)
         else:
             chat = chat_env or telegram_chat_id(token)
+            try:
+                clean_chat(token, chat, state, secret, daily=kind == "daily")
+            except Exception as e:
+                print(f"[{group}] clean-up skipped: {e}")
             send = lambda text, png, t=token, c=chat, q=silent: send_photo(t, c, text, png, q)
             say = lambda text, t=token, c=chat: send_text(t, c, text)
 
@@ -626,6 +689,8 @@ def main() -> None:
             for s, zs in by_pair.items():
                 send(f"{s.replace('_', '')} 4H POI", chart(frames[s], zs, s, Path(f"/tmp/closest_{s}.png")))
             print(f"[{group}] closest: {len(rows)} live zones listed")
+            if not a.dry_run:
+                log_sent(state, secret)
             continue
         if kind == "daily" and side:  # side feed: one quiet list of the nearest sweep + chain zones
             rows = [(s, z, dist) for s, df in markets for z, dist in nearest(df) if side_zone(z)]
@@ -644,7 +709,11 @@ def main() -> None:
                     by_pair.setdefault(s, []).append(z)
                 items = [(s.replace("_", ""), chart(frames[s], zs, s, Path(f"/tmp/brief_{s}.png")))
                          for s, zs in by_pair.items()]
-                say(GREETING if items else "Hi Otto, no clean 4H POIs today")
+                day = today_sydney().isoformat()
+                if items and state.get("_header_day", {}).get(secret) != day:   # one date line a day per chat
+                    say(date_header(today_sydney()))
+                    if not a.dry_run:
+                        state.setdefault("_header_day", {})[secret] = day
                 for name, group_items in pair_groups(items):   # Otto: EURxxx together, xxxUSD together
                     if a.dry_run:
                         print("album", name, [cap for cap, _ in group_items])
@@ -658,6 +727,8 @@ def main() -> None:
         print(f"[{group}] {kind} run: {len(markets)} markets scanned, {total} new alerts")
         if close_key and not a.dry_run:
             state["_closes"][group] = close_key
+        if not a.dry_run:
+            log_sent(state, secret)
     if not a.dry_run:
         save_state(state)
 
