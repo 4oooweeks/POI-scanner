@@ -287,6 +287,7 @@ STYLE = mpf.make_mpf_style(
 ZONE_GREY = "#9ea3ad"
 
 
+PRO_FILL, PRO_EDGE = "#dcf2e2", "#6cc28a"   # Dec 11 (Otto): pro-trend zones green, counter-trend grey
 BOX_FILL, BOX_EDGE, LINE_GREY, X_RED, LABEL_GREY = "#f2f2f4", "#c9ccd3", "#8c9199", "#c62828", "#4a4f57"
 
 
@@ -307,9 +308,10 @@ def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
     ax = axes[0]
     span = view["high"].max() - view["low"].min()
 
-    def box(i0, i1, lo, hi, alpha=1.0, label=None):
-        ax.add_patch(Rectangle((x(i0) - 0.5, lo), x(i1) - x(i0) + 0.5, hi - lo, facecolor=BOX_FILL,
-                               edgecolor=BOX_EDGE, lw=0.7, alpha=alpha, zorder=0))
+    def box(i0, i1, lo, hi, alpha=1.0, label=None, pro=False):
+        ax.add_patch(Rectangle((x(i0) - 0.5, lo), x(i1) - x(i0) + 0.5, hi - lo,
+                               facecolor=PRO_FILL if pro else BOX_FILL,
+                               edgecolor=PRO_EDGE if pro else BOX_EDGE, lw=0.7, alpha=alpha, zorder=0))
         if label:
             ax.text(x(i1) - 1, (lo + hi) / 2, label, ha="right", va="center", fontsize=10,
                     style="italic", fontweight="bold", color=LABEL_GREY, zorder=3)
@@ -328,7 +330,8 @@ def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
             liq(z.sweep_idx, z.sweep_at, z.sweep_price, below=not bear)
         if z.lq and z.lq_idx >= 0:
             liq(z.lq_idx, min(len(df) - 1, z.lq_idx + 12), z.lq_price, below=not bear)
-        box(min(z.idx, z.extreme_idx if z.extreme_idx is not None else z.idx), len(df) + max(6, len(view) // 8), z.bottom, z.top, label="4H")
+        box(min(z.idx, z.extreme_idx if z.extreme_idx is not None else z.idx), len(df) + max(6, len(view) // 8), z.bottom, z.top, label="4H",
+            pro=z.trend == "pro")
     fig.savefig(out, dpi=110, bbox_inches="tight", facecolor="#ffffff")
     import matplotlib.pyplot as plt
     plt.close(fig)

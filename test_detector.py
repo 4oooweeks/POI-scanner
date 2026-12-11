@@ -322,3 +322,20 @@ def test_side_feed_only_sweep_and_chain_and_silent():
     assert not scanner.side_zone(z)
     z.chain = True
     assert scanner.side_zone(z)
+
+
+def test_daily_trend_marks_pro_and_counter():
+    """Dec 11 (Otto): zones with the daily trend are 'pro' (green), against it 'counter' (grey)."""
+    idx = pd.date_range("2026-09-01 17:00", periods=6 * 60, freq="4h", tz="America/New_York")
+    import numpy as np
+    base = np.concatenate([np.linspace(1.0, 1.2, 120), np.linspace(1.2, 1.1, 60), np.linspace(1.1, 1.35, 180)])
+    wig = 0.004 * np.sin(np.arange(len(base)) / 3)
+    c = base + wig
+    df = pd.DataFrame({"open": np.r_[c[0], c[:-1]], "close": c}, index=idx)
+    df["high"] = df[["open", "close"]].max(axis=1) + 0.002
+    df["low"] = df[["open", "close"]].min(axis=1) - 0.002
+    assert d.daily_trend(df) == "bullish"
+    assert d.daily_trend(df.assign(open=2.5 - df["open"], close=2.5 - df["close"],
+                                   high=2.5 - df["low"], low=2.5 - df["high"])) == "bearish"
+    for z in d.detect(df):
+        assert z.trend == ("pro" if z.direction == "bullish" else "counter")

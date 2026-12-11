@@ -44,6 +44,7 @@ class Zone:
     bos: bool = False
     extreme: bool = False    # sits at a structural swing high/low (Otto, Dec 10: the cleaner zones)
     extreme_idx: int | None = None   # candle of that swing extreme
+    trend: str | None = None   # Dec 11 (Otto): 'pro' or 'counter' vs the daily trend (green vs grey on charts)
     invalid_idx: int | None = None   # price traded past the far edge (Otto, Dec 10: only this kills a zone)
     sweep_idx: int = -1      # the liquidity high/low the zone swept (for the chart)
     sweep_price: float = 0.0
@@ -322,6 +323,39 @@ def mark_chains(df: pd.DataFrame, zones: list[Zone], swings) -> None:
                 break
 
 
+def to_daily(df: pd.DataFrame) -> pd.DataFrame:
+    """Daily candles from 4H: NY-calendar days close at 17:00 New York (FX/CFD), others at 00:00 UTC.
+    The day still forming is left out."""
+    tz = str(getattr(df.index, "tz", "") or "")
+    shift = pd.Timedelta("17h") if "New_York" in tz else pd.Timedelta(0)   # DST-safe: local wall clock
+    key = (df.index - shift).normalize()
+    day = df.groupby(key).agg({"open": "first", "high": "max", "low": "min", "close": "last"})
+    step = df.index[1] - df.index[0] if len(df) > 1 else pd.Timedelta("4h")
+    if len(day) and (df.index[-1] + step - shift).normalize() == key[-1]:   # last day still forming
+        day = day.iloc[:-1]
+    return day
+
+
+def daily_trend(df: pd.DataFrame) -> str | None:
+    """Daily trend (Dec 11; rule NOT yet confirmed by Otto): same body-close structure as the 4H,
+    on daily candles. Bullish after a daily close above the last confirmed swing high, bearish after
+    a close below the last confirmed swing low; it holds until the opposite break."""
+    day = to_daily(df[["open", "high", "low", "close"]].astype(float))
+    if len(day) < 5:
+        return None
+    swings = structure_swings(day)
+    c = day["close"].to_numpy()
+    trend = None
+    for j in range(len(day)):
+        hi = [s for s in swings if s[2] == "high" and s[1] < j]
+        lo = [s for s in swings if s[2] == "low" and s[1] < j]
+        if hi and c[j] > hi[-1][3]:
+            trend = "bullish"
+        elif lo and c[j] < lo[-1][3]:
+            trend = "bearish"
+    return trend
+
+
 # ---------- main entry points ----------
 
 def detect(df: pd.DataFrame) -> list[Zone]:
@@ -339,6 +373,9 @@ def detect(df: pd.DataFrame) -> list[Zone]:
     swings = structure_swings(df)
     mark_bos(df, zones, swings)
     mark_chains(df, zones, swings)
+    t = daily_trend(df)
+    for z in zones:
+        z.trend = None if t is None else ("pro" if z.direction == t else "counter")
     return zones
 
 
