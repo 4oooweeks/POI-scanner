@@ -236,11 +236,19 @@ def delete_messages(token: str, chat_id: str, ids: list[int]) -> int:
             continue
         print(f"bulk delete refused ({r.text[:120]}), trying one by one")
         for mid in ids[i:i + 100]:
-            q = requests.post(f"https://api.telegram.org/bot{token}/deleteMessage",
-                              data={"chat_id": chat_id, "message_id": mid}, timeout=30)
-            gone += q.ok
-            if q.status_code == 429:
-                time.sleep(q.json().get("parameters", {}).get("retry_after", 5))
+            for attempt in range(3):
+                try:
+                    q = requests.post(f"https://api.telegram.org/bot{token}/deleteMessage",
+                                      data={"chat_id": chat_id, "message_id": mid}, timeout=30)
+                except requests.RequestException:
+                    time.sleep(2 + 3 * attempt)
+                    continue
+                if q.status_code == 429:
+                    time.sleep(q.json().get("parameters", {}).get("retry_after", 5))
+                    continue
+                gone += q.ok
+                break
+            time.sleep(0.05)
     return gone
 
 
