@@ -339,3 +339,20 @@ def test_daily_trend_marks_pro_and_counter():
                                    high=2.5 - df["low"], low=2.5 - df["high"])) == "bearish"
     for z in d.detect(df):
         assert z.trend == ("pro" if z.direction == "bullish" else "counter")
+
+
+def test_daily_internal_structure_matches_otto_eurusd():
+    """Dec 11 (Otto's EURUSD daily): 'previous daily internal strong' = 25 Nov high ~1.0990,
+    set when 1 Dec closed below the 23 Nov low. Wicks below that low did not move it."""
+    from pathlib import Path
+    f = Path(__file__).parent / "tests_data" / "gt_2026-12-09" / "EUR_USD.csv"
+    if not f.exists():
+        import pytest
+        pytest.skip("ground-truth candles not in the repo")
+    df = pd.read_csv(f, index_col=0)
+    df.index = pd.to_datetime(df.index, utc=True).tz_convert("America/New_York")
+    day = d.to_daily(df[["open", "high", "low", "close"]].astype(float))
+    j, trend, level, k = d.internal_structure(day)[-1]
+    assert trend == "bearish" and abs(level - 1.0990) < 0.0010
+    assert f"{day.index[k]:%Y-%m-%d}" == "2026-11-25" and f"{day.index[j]:%Y-%m-%d}" == "2026-12-01"
+    assert d.daily_trend(df) == "bearish"

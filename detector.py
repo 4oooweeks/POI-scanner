@@ -328,32 +328,74 @@ def to_daily(df: pd.DataFrame) -> pd.DataFrame:
     The day still forming is left out."""
     tz = str(getattr(df.index, "tz", "") or "")
     shift = pd.Timedelta("17h") if "New_York" in tz else pd.Timedelta(0)   # DST-safe: local wall clock
-    key = (df.index - shift).normalize()
+    key = (df.index - shift).normalize() + (pd.Timedelta("1D") if shift else pd.Timedelta(0))   # label = trading day
     day = df.groupby(key).agg({"open": "first", "high": "max", "low": "min", "close": "last"})
     step = df.index[1] - df.index[0] if len(df) > 1 else pd.Timedelta("4h")
-    if len(day) and (df.index[-1] + step - shift).normalize() == key[-1]:   # last day still forming
+    if len(day) and (df.index[-1] + step - shift).normalize() == (df.index[-1] - shift).normalize():   # last day still forming
         day = day.iloc[:-1]
     return day
 
 
+def internal_structure(day: pd.DataFrame) -> list[tuple[int, str, float, int]]:
+    """Daily internal structure (Otto, Dec 11; basic SMC). Body closes only, wicks never break.
+    Bearish: the strong high holds; a close below the dealing-range low (lowest candle since the last
+    break, once price has pulled back from it) is a BOS and the highest candle between that low and the
+    break becomes the new strong high. Only a close above the strong high flips it bullish; the lowest
+    candle of the range becomes the strong low. Bullish mirrors.
+    Returns events (index, trend after, strong level, strong candle)."""
+    h, l, c = day["high"].to_numpy(), day["low"].to_numpy(), day["close"].to_numpy()
+    trend, strong, strong_i = None, None, None
+    lo_i = hi_i = 0                      # extremes of the current dealing range
+    lo_ok = hi_ok = False                # price has pulled back from them (the swing is formed)
+    out = []
+    for j in range(1, len(day)):
+        # breaks first, on candles before j being the reference
+        if trend != "bullish" and (trend is None and hi_ok and c[j] > h[hi_i] or
+                                   trend == "bearish" and c[j] > strong):
+            trend, strong_i = "bullish", int(lo_i + l[lo_i:j + 1].argmin()) if trend is None else lo_i
+            strong = l[strong_i]
+            hi_i, hi_ok, lo_i, lo_ok = j, False, strong_i, True
+            out.append((j, trend, strong, strong_i))
+            continue
+        if trend != "bearish" and (trend is None and lo_ok and c[j] < l[lo_i] or
+                                   trend == "bullish" and c[j] < strong):
+            trend, strong_i = "bearish", hi_i
+            strong = h[strong_i]
+            lo_i, lo_ok, hi_i, hi_ok = j, False, strong_i, True
+            out.append((j, trend, strong, strong_i))
+            continue
+        if trend == "bearish" and lo_ok and c[j] < l[lo_i]:          # BOS down
+            k = lo_i + 1 + int(h[lo_i + 1:j + 1].argmax())   # pullback high after the low candle
+            strong, strong_i = h[k], k
+            lo_i, lo_ok, hi_i = j, False, k
+            out.append((j, trend, strong, strong_i))
+            continue
+        if trend == "bullish" and hi_ok and c[j] > h[hi_i]:          # BOS up
+            k = hi_i + 1 + int(l[hi_i + 1:j + 1].argmin())
+            strong, strong_i = l[k], k
+            hi_i, hi_ok, lo_i = j, False, k
+            out.append((j, trend, strong, strong_i))
+            continue
+        # extend the range extremes; a swing is formed once price trades back past that candle
+        # (once formed, a wick beyond does NOT move the level: only a body close breaks it)
+        if l[j] <= l[lo_i]:
+            if not lo_ok:
+                lo_i = j
+        else:
+            lo_ok = True                 # a candle that fails to make a new low: the low is in
+        if h[j] >= h[hi_i]:
+            if not hi_ok:
+                hi_i = j
+        else:
+            hi_ok = True
+    return out
+
+
 def daily_trend(df: pd.DataFrame) -> str | None:
-    """Daily trend (Dec 11; rule NOT yet confirmed by Otto): same body-close structure as the 4H,
-    on daily candles. Bullish after a daily close above the last confirmed swing high, bearish after
-    a close below the last confirmed swing low; it holds until the opposite break."""
+    """Daily INTERNAL structure decides pro vs counter trend (Otto, Dec 11)."""
     day = to_daily(df[["open", "high", "low", "close"]].astype(float))
-    if len(day) < 5:
-        return None
-    swings = structure_swings(day)
-    c = day["close"].to_numpy()
-    trend = None
-    for j in range(len(day)):
-        hi = [s for s in swings if s[2] == "high" and s[1] < j]
-        lo = [s for s in swings if s[2] == "low" and s[1] < j]
-        if hi and c[j] > hi[-1][3]:
-            trend = "bullish"
-        elif lo and c[j] < lo[-1][3]:
-            trend = "bearish"
-    return trend
+    ev = internal_structure(day) if len(day) >= 5 else []
+    return ev[-1][1] if ev else None
 
 
 # ---------- main entry points ----------
