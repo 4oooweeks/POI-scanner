@@ -420,3 +420,18 @@ def test_hp_rank_orders_most_hp_first():
     b = scanner.hp_rank([zone({"sweep", "chain", "LQ"}, "counter")])
     c = scanner.hp_rank([zone({"sweep", "chain", "LQ"}, "pro")])
     assert c > b > a
+
+
+def test_audcad_dec10_perfect_example():
+    """Dec 11 (Otto: "This is perfect"): AUDCAD 1 Dec supply, sweep + chain, reacting off the
+    25 Nov zone, shown on the side feed."""
+    import scanner
+    from pathlib import Path
+    f = Path(__file__).parent / "tests_data" / "gt_2026-12-10" / "AUD_CAD_4h.csv"
+    if not f.exists():
+        import pytest
+        pytest.skip("Dec 10 candles not in the repo")
+    df = pd.read_csv(f, index_col=0)
+    df.index = pd.to_datetime(df.index, utc=True).tz_convert("America/New_York")
+    hits = [z for z in scanner.daily_pois(df) if f"{z.time:%m-%d}" == "12-01" and z.direction == "bearish"]
+    assert hits and scanner.side_zone(hits[0])
