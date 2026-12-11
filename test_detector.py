@@ -352,7 +352,7 @@ def test_daily_internal_structure_matches_otto_eurusd():
     df = pd.read_csv(f, index_col=0)
     df.index = pd.to_datetime(df.index, utc=True).tz_convert("America/New_York")
     day = d.to_daily(df[["open", "high", "low", "close"]].astype(float))
-    j, trend, level, k = d.internal_structure(day)[-1]
+    j, trend, level, k, _ = d.internal_structure(day)[-1]
     assert trend == "bearish" and abs(level - 1.0990) < 0.0010
     assert f"{day.index[k]:%Y-%m-%d}" == "2026-11-25" and f"{day.index[j]:%Y-%m-%d}" == "2026-12-01"
     assert d.daily_trend(df) == "bearish"

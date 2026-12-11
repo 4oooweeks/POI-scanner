@@ -342,7 +342,7 @@ def internal_structure(day: pd.DataFrame) -> list[tuple[int, str, float, int]]:
     break, once price has pulled back from it) is a BOS and the highest candle between that low and the
     break becomes the new strong high. Only a close above the strong high flips it bullish; the lowest
     candle of the range becomes the strong low. Bullish mirrors.
-    Returns events (index, trend after, strong level, strong candle)."""
+    Returns events (index, trend after, strong level, strong candle, candle of the level that broke)."""
     h, l, c = day["high"].to_numpy(), day["low"].to_numpy(), day["close"].to_numpy()
     trend, strong, strong_i = None, None, None
     lo_i = hi_i = 0                      # extremes of the current dealing range
@@ -352,29 +352,31 @@ def internal_structure(day: pd.DataFrame) -> list[tuple[int, str, float, int]]:
         # breaks first, on candles before j being the reference
         if trend != "bullish" and (trend is None and hi_ok and c[j] > h[hi_i] or
                                    trend == "bearish" and c[j] > strong):
+            brk = hi_i if trend is None else strong_i
             trend, strong_i = "bullish", int(lo_i + l[lo_i:j + 1].argmin()) if trend is None else lo_i
             strong = l[strong_i]
             hi_i, hi_ok, lo_i, lo_ok = j, False, strong_i, True
-            out.append((j, trend, strong, strong_i))
+            out.append((j, trend, strong, strong_i, brk))
             continue
         if trend != "bearish" and (trend is None and lo_ok and c[j] < l[lo_i] or
                                    trend == "bullish" and c[j] < strong):
+            brk = lo_i if trend is None else strong_i
             trend, strong_i = "bearish", hi_i
             strong = h[strong_i]
             lo_i, lo_ok, hi_i, hi_ok = j, False, strong_i, True
-            out.append((j, trend, strong, strong_i))
+            out.append((j, trend, strong, strong_i, brk))
             continue
         if trend == "bearish" and lo_ok and c[j] < l[lo_i]:          # BOS down
-            k = lo_i + 1 + int(h[lo_i + 1:j + 1].argmax())   # pullback high after the low candle
+            brk, k = lo_i, lo_i + 1 + int(h[lo_i + 1:j + 1].argmax())   # pullback high after the low candle
             strong, strong_i = h[k], k
             lo_i, lo_ok, hi_i = j, False, k
-            out.append((j, trend, strong, strong_i))
+            out.append((j, trend, strong, strong_i, brk))
             continue
         if trend == "bullish" and hi_ok and c[j] > h[hi_i]:          # BOS up
-            k = hi_i + 1 + int(l[hi_i + 1:j + 1].argmin())
+            brk, k = hi_i, hi_i + 1 + int(l[hi_i + 1:j + 1].argmin())
             strong, strong_i = l[k], k
             hi_i, hi_ok, lo_i = j, False, k
-            out.append((j, trend, strong, strong_i))
+            out.append((j, trend, strong, strong_i, brk))
             continue
         # extend the range extremes; a swing is formed once price trades back past that candle
         # (once formed, a wick beyond does NOT move the level: only a body close breaks it)
