@@ -231,9 +231,16 @@ def delete_messages(token: str, chat_id: str, ids: list[int]) -> int:
     for i in range(0, len(ids), 100):
         r = requests.post(f"https://api.telegram.org/bot{token}/deleteMessages",
                           data={"chat_id": chat_id, "message_ids": json.dumps(ids[i:i + 100])}, timeout=60)
-        gone += len(ids[i:i + 100]) if r.ok else 0
-        if not r.ok:
-            print(f"delete failed: {r.text[:200]}")
+        if r.ok:
+            gone += len(ids[i:i + 100])
+            continue
+        print(f"bulk delete refused ({r.text[:120]}), trying one by one")
+        for mid in ids[i:i + 100]:
+            q = requests.post(f"https://api.telegram.org/bot{token}/deleteMessage",
+                              data={"chat_id": chat_id, "message_id": mid}, timeout=30)
+            gone += q.ok
+            if q.status_code == 429:
+                time.sleep(q.json().get("parameters", {}).get("retry_after", 5))
     return gone
 
 
@@ -269,6 +276,52 @@ def log_sent(state: dict, secret: str) -> None:
     state.setdefault("_msgs", {}).setdefault(secret, []).extend(
         {"id": i, "day": today_sydney().isoformat(), "at": now} for i in SENT)
     SENT.clear()
+
+
+def message_time(token: str, chat_id: str, mid: int) -> datetime | None:
+    """A bot cannot read chat history, but a silent forward of a message shows when it was sent.
+    The forwarded copy is deleted straight away. None = no message with that id."""
+    r = requests.post(f"https://api.telegram.org/bot{token}/forwardMessage",
+                      data={"chat_id": chat_id, "from_chat_id": chat_id, "message_id": mid,
+                            "disable_notification": True}, timeout=30)
+    if not r.ok:
+        return None
+    m = r.json()["result"]
+    requests.post(f"https://api.telegram.org/bot{token}/deleteMessage",
+                  data={"chat_id": chat_id, "message_id": m["message_id"]}, timeout=30)
+    t = (m.get("forward_origin") or {}).get("date") or m.get("forward_date")
+    return datetime.fromtimestamp(t, timezone.utc) if t else None
+
+
+def purge_before_today(token: str, chat_id: str, state: dict, secret: str, span: int = 3000) -> None:
+    """One-off clean-up (Dec 11, Otto): delete every message in the chat sent before today (Sydney)."""
+    from zoneinfo import ZoneInfo
+    start = datetime.combine(today_sydney(), datetime.min.time(), ZoneInfo(SYDNEY)).astimezone(timezone.utc)
+    known = [m["id"] for m in state.get("_msgs", {}).get(secret, []) if m["day"] >= today_sydney().isoformat()]
+    if known:
+        top = min(known)
+    else:   # no message from today on record: a silent probe shows the newest id
+        r = requests.post(f"https://api.telegram.org/bot{token}/sendMessage",
+                          data={"chat_id": chat_id, "text": ".", "disable_notification": True}, timeout=30).json()
+        top = r["result"]["message_id"]
+        delete_messages(token, chat_id, [top])
+    boundary, misses = top, 0
+    for mid in range(top - 1, max(0, top - span), -1):   # walk back over today's untracked messages
+        t = message_time(token, chat_id, mid)
+        if t is None:
+            misses += 1
+            if misses > 50:
+                break
+            continue
+        misses = 0
+        if t < start:
+            boundary = mid + 1
+            break
+        boundary = mid
+    old = list(range(max(1, boundary - span), boundary))
+    print(f"[{secret}] today starts at message {boundary}; deleting up to {len(old)} older ids")
+    print(f"[{secret}] deleted {delete_messages(token, chat_id, old)} (Telegram keeps anything over 48h old)")
+    state.get("_msgs", {})[secret] = [m for m in state.get("_msgs", {}).get(secret, []) if m["id"] >= boundary]
 
 
 def send_photo(token: str, chat_id: str, caption: str, png: Path, silent: bool) -> None:
@@ -619,7 +672,7 @@ def main() -> None:
     ap.add_argument("--csv", help="test on a TradingView CSV instead of live prices")
     ap.add_argument("--symbol", default="TEST")
     ap.add_argument("--dry-run", action="store_true", help="print alerts, send nothing, save nothing")
-    ap.add_argument("--kind", choices=["auto", "daily", "4h", "closest"], default="auto")
+    ap.add_argument("--kind", choices=["auto", "daily", "4h", "closest", "cleanup"], default="auto")
     ap.add_argument("--only", help="run one group only: fx, indices, crypto or side")
     a = ap.parse_args()
 
@@ -630,6 +683,17 @@ def main() -> None:
         return
 
     state = {} if a.dry_run else load_state()
+    if a.kind == "cleanup":   # Dec 11 (Otto): clear every message that isn't from today, in each bot chat
+        chat_env_ = os.environ.get("TELEGRAM_CHAT_ID")
+        for secret in sorted({sec for sec, _ in GROUPS.values()}):
+            tok = os.environ.get(secret)
+            if tok and chat_env_:
+                try:
+                    purge_before_today(tok, chat_env_, state, secret)
+                except Exception as e:
+                    print(f"[{secret}] clean-up failed: {e}")
+        save_state(state)
+        return
     td_key = os.environ.get("TWELVEDATA_KEY")
     chat_env = os.environ.get("TELEGRAM_CHAT_ID")
     calls = 0

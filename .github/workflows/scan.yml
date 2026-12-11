@@ -11,7 +11,7 @@ on:
         description: "closest = zones nearest price now, daily = full briefing, 4h = new alerts only"
         default: closest
         type: choice
-        options: [closest, daily, 4h, review, probe]
+        options: [closest, daily, 4h, review, probe, cleanup]
       group:
         description: "only this group (fx, indices, crypto, side); empty = all"
         default: ""
