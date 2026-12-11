@@ -324,10 +324,10 @@ def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
     ax = axes[0]
     span = view["high"].max() - view["low"].min()
 
-    def box(i0, i1, lo, hi, alpha=1.0, label=None, pro=False):
+    def box(i0, i1, lo, hi, alpha=1.0, label=None, pro=False, z=0):
         ax.add_patch(Rectangle((x(i0) - 0.5, lo), x(i1) - x(i0) + 0.5, hi - lo,
                                facecolor=PRO_FILL if pro else BOX_FILL,
-                               edgecolor=PRO_EDGE if pro else BOX_EDGE, lw=0.7, alpha=alpha, zorder=0))
+                               edgecolor=PRO_EDGE if pro else BOX_EDGE, lw=0.7, alpha=alpha, zorder=z))
         if label:
             ax.text(x(i1) - 1, (lo + hi) / 2, label, ha="right", va="center", fontsize=10,
                     style="italic", fontweight="bold", color=LABEL_GREY, zorder=3)
@@ -337,7 +337,8 @@ def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
         ax.text((x(i0) + x(i1)) / 2, price + (-1 if below else 1) * span * 0.012, "x", color=X_RED,
                 ha="center", va="top" if below else "bottom", fontsize=9, style="italic", zorder=3)
 
-    for z in zones:
+    zones = sorted(zones, key=lambda q: q.idx)   # Dec 11 (Otto): newest zone drawn on top, never hidden by an older one
+    for rank, z in enumerate(zones):
         bear = z.direction == "bearish"
         if z.chain_from is not None:
             o = z.chain_from
@@ -347,7 +348,7 @@ def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
         if z.lq and z.lq_idx >= 0:
             liq(z.lq_idx, min(len(df) - 1, z.lq_idx + 12), z.lq_price, below=not bear)
         box(min(z.idx, z.extreme_idx if z.extreme_idx is not None else z.idx), len(df) + max(6, len(view) // 8), z.bottom, z.top, label="4H",
-            pro=z.trend == "pro")
+            pro=z.trend == "pro", z=0.1 + rank * 0.01)
     fig.savefig(out, dpi=110, bbox_inches="tight", facecolor="#ffffff")
     import matplotlib.pyplot as plt
     plt.close(fig)
