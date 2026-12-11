@@ -478,7 +478,7 @@ def daily_pois(df: pd.DataFrame) -> list[d.Zone]:
     last = float(df["close"].iloc[-1])
     out = []
     for z in d.detect(df):
-        if z.score == 0 or z.invalid_idx is not None or z.used_idx is not None or z.end_idx + 2 > len(df) - 1:   # C3 closed = zone exists
+        if z.score == 0 or z.mitigated_idx is not None or z.invalid_idx is not None or z.used_idx is not None or z.end_idx + 2 > len(df) - 1:   # Dec 11 (Otto): unmitigated only   # C3 closed = zone exists
             continue
         if (z.direction == "bearish" and z.top < last) or (z.direction == "bullish" and z.bottom > last):
             continue

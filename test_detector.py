@@ -287,7 +287,9 @@ GROUND_TRUTH = {
     "US30": [("bearish", "2026-12-05"), ("bullish", "2026-11-25")],
     "USD_CAD": [("bearish", "2026-11-23")],   # Dec 10 (Otto): sweep supply at the 23 Nov swing high, missed before
 }
-KNOWN_MISSES = {("XAU_USD", "2026-11-17"), ("US500", "2026-11-14")}   # feed differs from Otto's broker
+KNOWN_MISSES = {("US500", "2026-11-14")}   # feed differs from Otto's broker
+# Dec 11 (Otto): "only send unmitigated zones". These Dec 9 boxes had already been touched by then, so they drop out.
+TOUCHED_BY_DEC9 = {("EUR_USD", "2026-12-01"), ("GBP_USD", "2026-11-27"), ("GBP_USD", "2026-12-01"), ("XAU_USD", "2026-11-17")}
 
 
 def test_ground_truth_dec9():
@@ -307,9 +309,11 @@ def test_ground_truth_dec9():
             hit = any(z.direction == dirn and abs((z.time.tz_localize(None).normalize() - pd.Timestamp(day)).days) <= 3
                       for z in picks)
             found += hit
-            if (sym, day) not in KNOWN_MISSES:
+            if (sym, day) in TOUCHED_BY_DEC9:
+                assert not hit, f"{sym} {dirn} {day} was touched: should not be sent"
+            elif (sym, day) not in KNOWN_MISSES:
                 assert hit, f"{sym} {dirn} {day} not found"
-    assert found >= 11
+    assert found >= 8
 
 
 def test_side_feed_only_sweep_and_chain_and_silent():
