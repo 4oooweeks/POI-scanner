@@ -385,3 +385,19 @@ def test_date_header():
     assert scanner.date_header(dt.date(2026, 12, 11)) == "POIs for 11th of December"
     assert scanner.date_header(dt.date(2026, 12, 1)) == "POIs for 1st of December"
     assert scanner.date_header(dt.date(2026, 12, 22)) == "POIs for 22nd of December"
+
+
+def test_zone_that_did_its_job_is_dropped():
+    """Dec 11 (Otto): EURUSD 1 Dec supply was mitigated on 9-10 Dec and price then broke the 4 Dec low:
+    job done, no longer a zone of interest. The fresh 10 Dec supply stays."""
+    import scanner
+    from pathlib import Path
+    f = Path(__file__).parent / "tests_data" / "gt_2026-12-10" / "EUR_USD_1h.csv"
+    if not f.exists():
+        import pytest
+        pytest.skip("Dec 10 candles not in the repo")
+    h1 = pd.read_csv(f, index_col=0)
+    h1.index = pd.to_datetime(h1.index, utc=True)
+    df = scanner.to_4h(h1, now=pd.Timestamp("2026-12-11 03:00", tz="UTC")).tail(500)
+    days = {f"{z.time:%m-%d}" for z in scanner.daily_pois(df) if z.direction == "bearish"}
+    assert "12-01" not in days and "12-10" in days

@@ -44,6 +44,7 @@ class Zone:
     bos: bool = False
     extreme: bool = False    # sits at a structural swing high/low (Otto, Dec 10: the cleaner zones)
     extreme_idx: int | None = None   # candle of that swing extreme
+    used_idx: int | None = None   # Dec 11 (Otto): touched, then price ran past the leg's low/high = job done
     trend: str | None = None   # Dec 11 (Otto): 'pro' or 'counter' vs the daily trend (green vs grey on charts)
     invalid_idx: int | None = None   # price traded past the far edge (Otto, Dec 10: only this kills a zone)
     sweep_idx: int = -1      # the liquidity high/low the zone swept (for the chart)
@@ -423,6 +424,30 @@ def daily_trend(df: pd.DataFrame) -> str | None:
     return ev[-1][1] if ev else None
 
 
+USED_AWAY = 3.0   # the move away before the touch must be at least this x avg 4H range
+
+
+def mark_used(df: pd.DataFrame, zones: list[Zone]) -> None:
+    """Dec 11 (Otto, EURUSD 1 Dec supply): a zone that got mitigated and then did its job is no
+    longer of interest. Job done = after the first touch, a 4H body closes past the extreme the
+    move away made before price came back (supply: below the lowest low between the zone and the touch)."""
+    l, h, c = df["low"].to_numpy(), df["high"].to_numpy(), df["close"].to_numpy()
+    rng = (df["high"] - df["low"]).rolling(ATR_PERIOD, min_periods=1).mean().to_numpy()
+    for z in zones:
+        m = z.mitigated_idx
+        if m is None or m <= z.end_idx + 2:
+            continue
+        a = z.end_idx + 1
+        target = l[a:m].min() if z.direction == "bearish" else h[a:m].max()
+        away = (z.bottom - target) if z.direction == "bearish" else (target - z.top)
+        if away < USED_AWAY * rng[z.idx]:   # a small dip and straight back is not a finished trade idea
+            continue
+        for j in range(m, len(df)):
+            if (c[j] < target) if z.direction == "bearish" else (c[j] > target):
+                z.used_idx = j
+                break
+
+
 # ---------- main entry points ----------
 
 def detect(df: pd.DataFrame) -> list[Zone]:
@@ -436,6 +461,7 @@ def detect(df: pd.DataFrame) -> list[Zone]:
     zones = drop_small(df, zones)
     mark_invalidation(df, zones)
     mark_mitigation(df, zones)
+    mark_used(df, zones)
     mark_sweeps(df, zones, liq)
     mark_lq_front(df, zones, liq)
     swings = structure_swings(df)
