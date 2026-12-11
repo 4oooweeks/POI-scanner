@@ -276,10 +276,11 @@ def caption(symbol: str, z: d.Zone, kind: str, dist: float, last: float) -> str:
 
 # Otto's TradingView colours (Dec 8): white background, navy bearish bodies, white bullish bodies
 # with navy outline and wicks, light grey zone boxes.
-NAVY = "#0D2B9E"
+NAVY = "#0c3299"   # Dec 11 (Otto): exact TradingView colours
+WICK, EDGE = "#b8b8b8", "#000000"
 STYLE = mpf.make_mpf_style(
     base_mpf_style="default",
-    marketcolors=mpf.make_marketcolors(up="#ffffff", down=NAVY, edge=NAVY, wick=NAVY, ohlc=NAVY),
+    marketcolors=mpf.make_marketcolors(up="#ffffff", down=NAVY, edge=EDGE, wick=WICK, ohlc=NAVY),
     facecolor="#ffffff", figcolor="#ffffff", edgecolor="#ffffff", gridstyle="",
     rc={"axes.labelcolor": "#9aa0a6", "xtick.color": "#9aa0a6", "ytick.color": "#9aa0a6",
         "text.color": "#131722", "font.size": 10},
@@ -288,7 +289,7 @@ ZONE_GREY = "#9ea3ad"
 
 
 PRO_FILL, PRO_EDGE = "#dcf2e2", "#6cc28a"   # Dec 11 (Otto): pro-trend zones green, counter-trend grey
-BOX_FILL, BOX_EDGE, LINE_GREY, X_RED, LABEL_GREY = "#f2f2f4", "#c9ccd3", "#8c9199", "#c62828", "#4a4f57"
+BOX_FILL, BOX_EDGE, LINE_GREY, X_RED, LABEL_GREY = "#f2f2f4", "#c9ccd3", "#8c9199", "#b22833", "#4a4f57"
 
 
 def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
