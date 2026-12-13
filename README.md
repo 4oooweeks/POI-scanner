@@ -4,6 +4,7 @@ Finds Otto's HP 4H zones and sends Telegram alerts. It never places trades.
 
 - `detector.py`: the rules. All tunable numbers are at the top.
 - `scanner.py`: runs after each 4H close (silent alerts) plus a daily briefing at the 17:00 New York close. Downloads 1H prices from Twelve Data (or OANDA), builds New York-aligned 4H candles, sends new alerts, remembers them in `state.json`.
+- `walls.py`: weekly expected-range walls (Dec 13) for the `[fx]` pairs. Alerts add a line with the zone's distance from the weekly open in σ; the daily briefing ends with each pair's 1σ and 90% walls. Gold uses implied vol (Cboe ^GVZ), the FX pairs realised vol (no free FX implied vol).
 - `markets.txt`: which markets to scan.
 - `run.py`: draw zones on a TradingView CSV to compare with your own markings.
 - `test_detector.py`: your approved examples. The hourly job refuses to run if a rule change breaks one.
