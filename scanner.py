@@ -32,6 +32,7 @@ import pandas as pd
 import requests
 
 import detector as d
+import walls as w
 
 HERE = Path(__file__).parent
 STATE_FILE = HERE / "state.json"
@@ -443,6 +444,7 @@ def read_markets(path: Path = HERE / "markets.txt") -> dict[str, list[str]]:
 
 
 GREETING = "Hi Otto, here are your POIs of interest today"
+WALL_GROUPS = {"fx"}   # Dec 13 (Otto): weekly walls for the pairs he trades
 HP_CONFLUENCES = {"sweep", "chain", "LQ"}   # LQ in front added Dec 9 (Otto: HP confluence)
 
 
@@ -542,7 +544,7 @@ def fetch_market(symbol: str, group: str, calendar: str, td_key: str | None) -> 
 
 # ---------- main ----------
 
-def scan(symbol: str, df: pd.DataFrame, state: dict, send, side: bool = False) -> int:
+def scan(symbol: str, df: pd.DataFrame, state: dict, send, side: bool = False, wl: "w.Walls | None" = None) -> int:
     zones = d.detect(df)
     last = float(df["close"].iloc[-1])
     sent, new = 0, []
@@ -567,7 +569,10 @@ def scan(symbol: str, df: pd.DataFrame, state: dict, send, side: bool = False) -
         state[key] = datetime.now(timezone.utc).isoformat(timespec="minutes")
         sent += 1
     if new:   # Otto (Dec 8): one image per pair with all its new zones, never the same chart twice
-        send(("Side · " if side else "") + caption(symbol, new[0], "", 0, last), chart(df, new, symbol, Path(f"/tmp/{symbol}_alerts.png")))
+        text = ("Side · " if side else "") + caption(symbol, new[0], "", 0, last)
+        if wl is not None:   # Dec 13 (Otto): where each zone sits in this week's expected range
+            text += "".join("\n" + w.zone_tag(wl, z.direction, z.bottom, z.top) for z in new)
+        send(text, chart(df, new, symbol, Path(f"/tmp/{symbol}_alerts.png")))
     return sent
 
 
@@ -640,6 +645,13 @@ def main() -> None:
             out = Path(os.environ["EXPORT_DIR"]); out.mkdir(parents=True, exist_ok=True)
             for s_, df_ in markets:
                 df_.to_csv(out / f"{s_}.csv")
+        wls = {}
+        if group in WALL_GROUPS:   # Dec 13 (Otto): weekly expected-range walls, traded pairs only
+            for s_, df_ in markets:
+                try:
+                    wls[s_] = w.weekly_walls(s_, df_)
+                except Exception as e:
+                    print(f"[{group}] {s_}: walls not built ({e})")
         if kind == "closest":  # on request: ranked list + charts of the 3 nearest, nothing marked as sent
             rows = [(s, z, dist) for s, df in markets for z, dist in nearest(df) if not side or side_zone(z)]
             text = closest_text(rows)
@@ -665,30 +677,36 @@ def main() -> None:
                 by_pair = {}
                 for s, z, _ in picks:   # one chart per pair with all its zones
                     by_pair.setdefault(s, []).append(z)
-                bot = pending.setdefault(secret, {"token": token, "chat": None if a.dry_run else chat, "items": []})
+                bot = pending.setdefault(secret, {"token": token, "chat": None if a.dry_run else chat, "items": [], "texts": []})
+                if wls:
+                    bot["texts"].append(w.brief_text(list(wls.values()), fmt))
                 bot["items"] += [(hp_rank(zs, frames[s]), s.replace("_", ""), chart(frames[s], zs, s, Path(f"/tmp/brief_{s}.png")))
                                  for s, zs in by_pair.items()]
                 for s, z, k in picks:   # already shown today: don't send them again as alerts
                     state[alert_key(s, z, k)] = datetime.now(timezone.utc).isoformat(timespec="minutes")
             except Exception as e:  # a failed briefing must not stop the alerts
                 print(f"[{group}] briefing not built: {e}")
-        total = sum(scan(s, df, state, send, side) for s, df in markets)
+        total = sum(scan(s, df, state, send, side, wls.get(s)) for s, df in markets)
         print(f"[{group}] {kind} run: {len(markets)} markets scanned, {total} new alerts")
         if close_key and not a.dry_run:
             state["_closes"][group] = close_key
     for secret, bot in pending.items():   # each bot's briefing in one go, across its groups
         items = [(cap, png) for _, cap, png in sorted(bot["items"], key=lambda t: t[0], reverse=True)]
-        if not items:
+        if not items and not bot.get("texts"):
             continue
         day = today_sydney().isoformat()
         try:
             if a.dry_run:
                 print("=", date_header(today_sydney()), "\nalbum", [cap for cap, _ in items])
+                for t in bot.get("texts", []):
+                    print("=", t)
                 continue
             if state.get("_header_day", {}).get(secret) != day:   # one date line a day per chat
                 send_text(bot["token"], bot["chat"], date_header(today_sydney()))
                 state.setdefault("_header_day", {})[secret] = day
             send_album(bot["token"], bot["chat"], items)
+            for t in bot.get("texts", []):   # weekly expected range after the charts
+                send_text(bot["token"], bot["chat"], t)
         except Exception as e:
             print(f"[{secret}] briefing not sent: {e}")
     if not a.dry_run:
