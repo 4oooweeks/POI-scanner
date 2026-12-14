@@ -475,8 +475,9 @@ PER_SIDE = 2   # Otto, Dec 10: up to 2 supply zones above and 2 demand zones bel
 def daily_pois(df: pd.DataFrame) -> list[d.Zone]:
     """Otto's POIs of interest (rules from his Dec 9 ground-truth charts): zones with a confluence
     that price has not traded past (far edge), on the right side of price or price inside,
-    the nearest PER_SIDE on each side; swing-extreme zones listed first."""
+    the nearest PER_SIDE on each side within PROXIMITY_CANDLES avg 4H ranges of price; swing-extreme zones first."""
     last = float(df["close"].iloc[-1])
+    rng = d.avg_range(df)
     out = []
     for z in d.detect(df):
         if z.score == 0 or z.mitigated_idx is not None or z.invalid_idx is not None or z.used_idx is not None or z.end_idx + 2 > len(df) - 1:   # Dec 11 (Otto): unmitigated only   # C3 closed = zone exists
@@ -484,6 +485,8 @@ def daily_pois(df: pd.DataFrame) -> list[d.Zone]:
         if (z.direction == "bearish" and z.top < last) or (z.direction == "bullish" and z.bottom > last):
             continue
         dist = max((z.bottom - last) if z.direction == "bearish" else (last - z.top), 0.0)
+        if dist > d.PROXIMITY_CANDLES * rng:   # Dec 14 (Otto's review): far zones are "valid but irrelevant for the day"
+            continue
         out.append((dist, z))
     pick = []
     for side in ("bearish", "bullish"):
