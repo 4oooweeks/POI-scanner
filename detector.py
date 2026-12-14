@@ -224,12 +224,16 @@ def structure_swings(df: pd.DataFrame) -> list[tuple[int, int, str, float]]:
     return swings
 
 
-def liquidity_levels(df: pd.DataFrame, n: int = LIQ_FRACTAL) -> list[tuple[int, str, float]]:
-    """Simple n-left / n-right fractal highs and lows = resting liquidity."""
+LIQ_LEFT = 1   # Dec 14 (Otto, CADCHF 3 Dec low): a pullback low right after an impulse candle is liquidity too
+
+
+def liquidity_levels(df: pd.DataFrame, n: int = LIQ_FRACTAL, left: int | None = None) -> list[tuple[int, str, float]]:
+    """Fractal highs and lows = resting liquidity: `left` candles before (default LIQ_LEFT), n after."""
+    left = LIQ_LEFT if left is None else left
     h, l = df["high"].to_numpy(), df["low"].to_numpy()
     out = []
-    for i in range(n, len(df) - n):
-        win_h, win_l = h[i - n:i + n + 1], l[i - n:i + n + 1]
+    for i in range(left, len(df) - n):
+        win_h, win_l = h[i - left:i + n + 1], l[i - left:i + n + 1]
         if h[i] == win_h.max():
             out.append((i, "high", h[i]))
         if l[i] == win_l.min():

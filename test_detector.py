@@ -435,3 +435,20 @@ def test_audcad_dec10_perfect_example():
     df.index = pd.to_datetime(df.index, utc=True).tz_convert("America/New_York")
     hits = [z for z in scanner.daily_pois(df) if f"{z.time:%m-%d}" == "12-01" and z.direction == "bearish"]
     assert hits and scanner.side_zone(hits[0])
+
+
+def test_cadchf_dec10_sweep_chain_demand():
+    """Dec 14 (Otto, missed zone worth 2.79R): CADCHF 10 Dec demand swept the 3 Dec pullback low
+    (0.59606) and chained off the 3 Dec demand. Must be a side-feed zone at Thursday's NY close."""
+    import scanner
+    from pathlib import Path
+    f = Path(__file__).parent / "tests_data" / "gt_2026-12-14" / "CAD_CHF_4h.csv"
+    if not f.exists():
+        import pytest
+        pytest.skip("Dec 14 candles not in the repo")
+    df = pd.read_csv(f, index_col=0)
+    df.index = pd.to_datetime(df.index, utc=True).tz_convert("America/New_York")
+    df = df[df.index <= pd.Timestamp("2026-12-10 17:00", tz="America/New_York")]
+    z = [z for z in scanner.daily_pois(df) if z.direction == "bullish" and f"{z.time:%m-%d}" in ("12-09", "12-10")]
+    assert z and z[0].sweep and z[0].chain and scanner.side_zone(z[0])
+    assert abs(z[0].bottom - 0.5955) < 0.0003
