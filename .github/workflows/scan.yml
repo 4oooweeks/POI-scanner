@@ -63,6 +63,8 @@ jobs:
           TELEGRAM_TOKEN_CRYPTO: ${{ secrets.TELEGRAM_TOKEN_CRYPTO }}
           TELEGRAM_TOKEN_SIDE: ${{ secrets.TELEGRAM_TOKEN_SIDE }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          EDGELAB_URL: ${{ secrets.EDGELAB_URL }}
+          EDGELAB_KEY: ${{ secrets.EDGELAB_KEY }}
       - name: Save alert memory
         if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe'
         run: |

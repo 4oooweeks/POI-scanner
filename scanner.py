@@ -28,6 +28,8 @@ from pathlib import Path
 import matplotlib
 matplotlib.use("Agg")
 import mplfinance as mpf
+
+import edgelab
 import pandas as pd
 import requests
 
@@ -614,17 +616,27 @@ def main() -> None:
             print(f"[{group}] handling the {kind} close of {lc[0]:%Y-%m-%d %H:%M} UTC")
         side = group in SIDE_GROUPS
         token = os.environ.get(secret) or (os.environ.get(SIDE_FALLBACK) if side else None)
-        if not token and not a.dry_run:
-            print(f"[{group}] no {secret} secret yet: skipped")
+        to_edgelab = edgelab.enabled() and not a.dry_run
+        if not token and not a.dry_run and not to_edgelab:
+            print(f"[{group}] no {secret} secret and no Edge Lab secrets yet: skipped")
             continue
         silent = kind == "4h" and not side   # Dec 10 (Otto): side alerts DO buzz the phone
         if a.dry_run:
             send = lambda text, png: print("-", text, png)
             say = lambda text: print("=", text)
         else:
-            chat = chat_env or telegram_chat_id(token)
-            send = lambda text, png, t=token, c=chat, q=silent: send_photo(t, c, text, png, q)
-            say = lambda text, t=token, c=chat: send_text(t, c, text)
+            # Dec 14 (Otto): alerts go to Edge Lab (push to iPhone/Mac); Telegram only while its token is set.
+            chat = (chat_env or telegram_chat_id(token)) if token else None
+            def send(text, png, t=token, c=chat, q=silent, g=group):
+                if to_edgelab:
+                    edgelab.alert(g, text, png, q)
+                if t:
+                    send_photo(t, c, text, png, q)
+            def say(text, t=token, c=chat, g=group):
+                if to_edgelab:
+                    edgelab.briefing(g, text)
+                if t:
+                    send_text(t, c, text)
 
         markets = []
         for s in symbols:
@@ -668,7 +680,8 @@ def main() -> None:
                 by_pair = {}
                 for s, z, _ in picks:   # one chart per pair with all its zones
                     by_pair.setdefault(s, []).append(z)
-                bot = pending.setdefault(secret, {"token": token, "chat": None if a.dry_run else chat, "items": []})
+                bot = pending.setdefault(secret, {"token": token, "chat": None if a.dry_run else chat, "items": [], "groups": set()})
+                bot["groups"].add(group)
                 bot["items"] += [(hp_rank(zs, frames[s]), s.replace("_", ""), chart(frames[s], zs, s, Path(f"/tmp/brief_{s}.png")))
                                  for s, zs in by_pair.items()]
                 for s, z, k in picks:   # already shown today: don't send them again as alerts
@@ -676,6 +689,11 @@ def main() -> None:
             except Exception as e:  # a failed briefing must not stop the alerts
                 print(f"[{group}] briefing not built: {e}")
         total = sum(scan(s, df, state, send, side) for s, df in markets)
+        if to_edgelab:   # live zones for Edge Lab's Desk page (drawn on its charts)
+            try:
+                edgelab.snapshot(group, [(s, z, dist) for s, df in markets for z, dist in nearest(df) if not side or side_zone(z)])
+            except Exception as e:
+                print(f"[{group}] Edge Lab snapshot not sent: {e}")
         print(f"[{group}] {kind} run: {len(markets)} markets scanned, {total} new alerts")
         if close_key and not a.dry_run:
             state["_closes"][group] = close_key
@@ -684,6 +702,13 @@ def main() -> None:
         if not items:
             continue
         day = today_sydney().isoformat()
+        if edgelab.enabled() and not a.dry_run:   # Edge Lab: each chart stored quietly, one push for the briefing
+            g = ",".join(sorted(bot.get("groups", []))) or "fx"
+            for cap, png in items:
+                edgelab.alert(g, cap, png, True)
+            edgelab.briefing(g, f"{date_header(today_sydney())}\n{len(items)} pairs with HP 4H POIs: " + ", ".join(cap for cap, _ in items[:12]))
+        if not bot["token"]:
+            continue
         try:
             if a.dry_run:
                 print("=", date_header(today_sydney()), "\nalbum", [cap for cap, _ in items])

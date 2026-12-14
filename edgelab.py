@@ -1,0 +1,80 @@
+"""Edge Lab bridge: sends the scanner's alerts, charts and live zones to Otto's Edge Lab app,
+which stores them in Notion and pushes them to his iPhone and Mac.
+
+Needs two GitHub secrets (copy both from Edge Lab > Notifications > Setup):
+  EDGELAB_URL   e.g. https://your-site.vercel.app/api/scanner
+  EDGELAB_KEY   the scanner key shown there
+Without them nothing is sent here and the scanner behaves as before. Never raises: a failed post
+is printed and the scan carries on.
+"""
+from __future__ import annotations
+
+import base64
+import os
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+import requests
+
+
+def enabled() -> bool:
+    return bool(os.environ.get("EDGELAB_URL") and os.environ.get("EDGELAB_KEY"))
+
+
+def post(payload: dict) -> bool:
+    if not enabled():
+        return False
+    for attempt in range(3):
+        try:
+            r = requests.post(os.environ["EDGELAB_URL"], json=payload, timeout=60,
+                              headers={"x-scanner-key": os.environ["EDGELAB_KEY"]})
+            if r.ok:
+                return True
+            print(f"[edgelab] {payload.get('type')} -> {r.status_code}: {r.text[:200]}")
+            if r.status_code < 500:
+                return False
+        except requests.RequestException as e:
+            print(f"[edgelab] {payload.get('type')} failed: {e}")
+        time.sleep(3 * (attempt + 1))
+    return False
+
+
+def _b64(png: Path | None) -> str | None:
+    try:
+        return base64.b64encode(Path(png).read_bytes()).decode() if png else None
+    except OSError:
+        return None
+
+
+def symbol_of(text: str) -> str:
+    """Captions start with the symbol, e.g. 'EURUSD 4H POI spotted.' or 'Side · GBPCHF 4H POI'."""
+    words = text.replace("Side · ", "").split()
+    return words[0] if words else ""
+
+
+def alert(group: str, text: str, png: Path | None, silent: bool) -> bool:
+    now = datetime.now(timezone.utc).isoformat(timespec="minutes")
+    sym = symbol_of(text)
+    return post({"type": "alert", "group": group, "symbol": sym, "caption": text, "silent": silent,
+                 "key": f"{group}|{Path(png).name if png else sym}|{now}", "chart": _b64(png)})
+
+
+def briefing(group: str, text: str) -> bool:
+    now = datetime.now(timezone.utc).isoformat(timespec="minutes")
+    return post({"type": "briefing", "group": group, "text": text, "key": f"briefing|{group}|{now}"})
+
+
+def zone_dict(symbol: str, z, dist: float) -> dict:
+    tags = [name for name, on in (("sweep", z.sweep), ("chain", z.chain), ("bos", z.bos),
+                                  ("extreme", z.extreme), ("lq", z.lq)) if on]
+    return {"symbol": symbol, "dir": z.direction, "lo": float(z.bottom), "hi": float(z.top),
+            "t": z.time.isoformat() if hasattr(z.time, "isoformat") else str(z.time),
+            "kind": (z.trend or "") + (" trend" if z.trend else ""), "tags": tags,
+            "dist": round(float(dist), 2)}
+
+
+def snapshot(group: str, rows: list[tuple[str, object, float]]) -> bool:
+    """rows: (symbol, zone, distance in average 4H candles) for every live zone in the group."""
+    return post({"type": "snapshot", "group": group, "at": datetime.now(timezone.utc).isoformat(),
+                 "zones": [zone_dict(s, z, dist) for s, z, dist in rows][:400]})
