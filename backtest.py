@@ -305,15 +305,38 @@ def backtest(symbol: str, df: pd.DataFrame, start: pd.Timestamp) -> list[dict]:
     return trades
 
 
+def load_tradingview(path: str) -> pd.DataFrame:
+    """A TradingView 'Export chart data' CSV (time, open, high, low, close, ...). 4H exports are used as is
+    (OANDA charts are already New York aligned); 1H exports are turned into the scanner's 4H candles."""
+    raw = pd.read_csv(path)
+    raw.columns = [c.strip().lower() for c in raw.columns]
+    t = raw["time"]
+    idx = pd.to_datetime(t, unit="s", utc=True) if pd.api.types.is_numeric_dtype(t) else pd.to_datetime(t, utc=True)
+    df = pd.DataFrame({k: raw[k].astype(float).to_numpy() for k in ("open", "high", "low", "close")}, index=idx).sort_index()
+    df = df[~df.index.duplicated()]
+    step = df.index.to_series().diff().median()
+    if step >= pd.Timedelta(hours=3):
+        df.index = df.index.tz_convert("America/New_York")
+        now = pd.Timestamp.now(tz="America/New_York")
+        return df[df.index + pd.Timedelta(hours=4) <= now]
+    return to_4h(df)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("symbol")
+    ap.add_argument("--csv", default="", help="TradingView export to use instead of downloading")
     ap.add_argument("--years", type=float, default=5)
     ap.add_argument("--out", default="results")
     a = ap.parse_args()
     t = time.time()
-    h1 = fetch_hourly(a.symbol, a.years)
-    df = to_4h(h1)
+    if a.csv and Path(a.csv).exists():
+        df = load_tradingview(a.csv)
+        h1 = df
+        print(f"{a.symbol}: prices from TradingView export {a.csv}", flush=True)
+    else:
+        h1 = fetch_hourly(a.symbol, a.years)
+        df = to_4h(h1)
     print(f"{a.symbol}: {len(h1)} 1H -> {len(df)} 4H candles, {df.index[0]} to {df.index[-1]}, "
           f"close range {df['close'].min():.5g}-{df['close'].max():.5g} ({time.time() - t:.0f}s)", flush=True)
     start = df.index[-1] - pd.Timedelta(days=int(365.25 * a.years))

@@ -1,7 +1,8 @@
 name: POI backtest
 
-# Walk-forward backtest of the 4H POI detector on Dukascopy history (backtest.py).
-# Run it from the Actions tab ("Run workflow"). Results land on the "backtest" branch; main is untouched.
+# Walk-forward backtest of the 4H POI detector (backtest.py). Run it from the Actions tab ("Run workflow").
+# Each market saves its results to its own branch, backtest-<MARKET>; main is untouched.
+# Prices: data/<MARKET>.csv (a TradingView export) when it exists, else OANDA / Twelve Data / Dukascopy.
 on:
   workflow_dispatch:
     inputs:
@@ -9,9 +10,13 @@ on:
         description: "years of history"
         default: "5"
         type: string
+      markets:
+        description: "markets, comma separated"
+        default: "EUR_USD,GBP_USD,USD_CAD,XAU_USD,US500,US100,GER40"
+        type: string
   push:
     branches: [main]
-    paths: [".github/workflows/backtest.yml", "backtest.py"]   # runs when the backtest changes
+    paths: [".github/workflows/backtest.yml", "backtest.py", "data/**"]
 
 permissions:
   contents: write
@@ -19,13 +24,31 @@ permissions:
 concurrency: poi-backtest
 
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      markets: ${{ steps.m.outputs.list }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: m
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            # on a push: FX + gold always; an index only once its TradingView export is in data/
+            list="EUR_USD,GBP_USD,USD_CAD,XAU_USD"
+            for x in US500 US100 GER40; do [ -f "data/$x.csv" ] && list="$list,$x"; done
+          else
+            list="${{ github.event.inputs.markets }}"
+          fi
+          echo "list=$(echo "$list" | python3 -c 'import sys,json;print(json.dumps([s.strip() for s in sys.stdin.read().split(",") if s.strip()]))')" >> "$GITHUB_OUTPUT"
+
   market:
+    needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
-        symbol: [EUR_USD, GBP_USD, USD_CAD, XAU_USD, US500, US100, GER40]
+        symbol: ${{ fromJson(needs.plan.outputs.markets) }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -33,30 +56,15 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
-      - run: python -u backtest.py ${{ matrix.symbol }} --years ${{ github.event.inputs.years || '5' }} --out results
+      - run: python -u backtest.py ${{ matrix.symbol }} --years ${{ github.event.inputs.years || '5' }} --out results --csv data/${{ matrix.symbol }}.csv
         env:
           OANDA_TOKEN: ${{ secrets.OANDA_TOKEN }}
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: bt-${{ matrix.symbol }}
-          path: results/
-
-  save:
-    needs: market
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: bt-*
-          merge-multiple: true
-          path: results
-      - run: |
-          ls -la results
-          git init -q && git checkout -q -b backtest
+      - name: Save to branch backtest-${{ matrix.symbol }}
+        run: |
+          cd results
+          git init -q && git checkout -q -b "backtest-${{ matrix.symbol }}"
           git config user.name "poi-scanner"
           git config user.email "poi-scanner@users.noreply.github.com"
-          git add results
-          git commit -qm "Backtest results $(date -u +%F)"
-          git push -fq "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" backtest
+          git add -A && git commit -qm "Backtest ${{ matrix.symbol }} $(date -u +%F)"
+          git push -fq "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" "backtest-${{ matrix.symbol }}"
