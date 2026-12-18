@@ -24,6 +24,7 @@ from __future__ import annotations
 import argparse
 import json
 import lzma
+import os
 import struct
 import sys
 import time
@@ -55,9 +56,9 @@ FIXED = {"r1": 1.0, "r15": 1.5, "r2": 2.0, "r3": 3.0}
 # ---------- data ----------
 
 def _get(path: str) -> bytes:
-    for attempt in range(4):
+    for attempt in range(2):
         try:
-            r = requests.get(f"https://datafeed.dukascopy.com/datafeed/{path}", timeout=(10, 40),
+            r = requests.get(f"https://datafeed.dukascopy.com/datafeed/{path}", timeout=(6, 20),
                              headers={"User-Agent": "Mozilla/5.0"})
             if r.status_code == 200:
                 return r.content
@@ -65,7 +66,7 @@ def _get(path: str) -> bytes:
                 return b""
         except requests.RequestException:
             pass
-        time.sleep(2 + attempt * 2)
+        time.sleep(1)
     return b""
 
 
@@ -81,31 +82,120 @@ def _rows(blob: bytes, t0: pd.Timestamp, scale: int) -> list[tuple]:
     return out
 
 
-def fetch_hourly(symbol: str, years: float) -> pd.DataFrame:
-    inst, scale = INST[symbol]
-    now = pd.Timestamp.now(tz="UTC")
-    m = (now - pd.Timedelta(days=int(365.25 * years) + 120)).replace(day=1).normalize()   # + warm-up for the window
-    this_month = now.replace(day=1).normalize()
-    rows = []
-    while m < this_month:
-        blob = _get(f"{inst}/{m.year}/{m.month - 1:02d}/BID_candles_hour_1.bi5")
-        if blob:
-            rows += _rows(blob, m, scale)
-        else:
-            d0 = m
-            while d0.month == m.month:
-                rows += _rows(_get(f"{inst}/{d0.year}/{d0.month - 1:02d}/{d0.day:02d}/BID_candles_min_1.bi5"), d0, scale)
-                d0 += pd.Timedelta(days=1)
-        m = (m + pd.Timedelta(days=32)).replace(day=1)
-    d0 = this_month
-    while d0 <= now:
-        rows += _rows(_get(f"{inst}/{d0.year}/{d0.month - 1:02d}/{d0.day:02d}/BID_candles_min_1.bi5"), d0, scale)
-        d0 += pd.Timedelta(days=1)
-    if not rows:
-        raise RuntimeError(f"no Dukascopy data for {symbol}")
+OANDA_URL = os.environ.get("OANDA_URL", "https://api-fxpractice.oanda.com")
+OANDA = {"EUR_USD": "EUR_USD", "GBP_USD": "GBP_USD", "USD_CAD": "USD_CAD", "XAU_USD": "XAU_USD",
+         "US500": "SPX500_USD", "US100": "NAS100_USD", "GER40": "DE30_EUR"}
+
+
+def _frame(rows) -> pd.DataFrame:
     df = pd.DataFrame(rows, columns=["time", "open", "high", "low", "close"]).set_index("time").sort_index()
     df = df[~df.index.duplicated()]
     return df.resample("1h").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+
+
+def fetch_oanda(symbol: str, years: float, token: str) -> pd.DataFrame:
+    """1H mid candles from OANDA (same prices as Otto's TradingView OANDA charts), 5000 per request."""
+    start = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=int(365.25 * years) + 120)
+    rows, frm = [], start
+    while True:
+        r = requests.get(f"{OANDA_URL}/v3/instruments/{OANDA[symbol]}/candles",
+                         headers={"Authorization": f"Bearer {token}"},
+                         params={"granularity": "H1", "price": "M", "from": frm.isoformat(), "count": 5000}, timeout=60)
+        r.raise_for_status()
+        cs = [c for c in r.json()["candles"] if c["complete"]]
+        if not cs:
+            break
+        rows += [(pd.Timestamp(c["time"]), float(c["mid"]["o"]), float(c["mid"]["h"]), float(c["mid"]["l"]), float(c["mid"]["c"])) for c in cs]
+        nxt = pd.Timestamp(cs[-1]["time"]) + pd.Timedelta(hours=1)
+        print(f"  OANDA {symbol}: {len(rows)} candles to {nxt:%Y-%m-%d}", flush=True)
+        if len(cs) < 4000 or nxt <= frm:
+            break
+        frm = nxt
+    if len(rows) < 1000:
+        raise RuntimeError("OANDA returned too little data")
+    return _frame(rows)
+
+
+def fetch_twelvedata(symbol: str, years: float, key: str) -> pd.DataFrame:
+    """1H candles from Twelve Data, 5000 per request, walking back in time (8 requests a minute on the free plan)."""
+    start = pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=int(365.25 * years) + 120)
+    rows, end = [], None
+    while True:
+        params = {"symbol": symbol.replace("_", "/"), "interval": "1h", "outputsize": 5000, "timezone": "UTC",
+                  "order": "desc", "apikey": key}
+        if end is not None:
+            params["end_date"] = end.strftime("%Y-%m-%d %H:%M:%S")
+        for attempt in range(6):
+            j = requests.get("https://api.twelvedata.com/time_series", params=params, timeout=60).json()
+            if j.get("status") == "ok":
+                break
+            if "credits" in str(j.get("message", "")) or j.get("code") == 429:
+                time.sleep(65)   # free plan: 8 requests a minute, shared by the parallel jobs
+                continue
+            raise RuntimeError(j.get("message", j))
+        else:
+            raise RuntimeError("Twelve Data kept refusing (rate limit)")
+        vals = j.get("values", [])
+        if not vals:
+            break
+        rows += [(pd.Timestamp(v["datetime"], tz="UTC"), float(v["open"]), float(v["high"]), float(v["low"]), float(v["close"])) for v in vals]
+        oldest = pd.Timestamp(vals[-1]["datetime"], tz="UTC")
+        print(f"  Twelve Data {symbol}: {len(rows)} candles back to {oldest:%Y-%m-%d}", flush=True)
+        if oldest <= start or len(vals) < 4000:
+            break
+        end = oldest - pd.Timedelta(hours=1)
+        time.sleep(9)
+    return _frame(rows)
+
+
+def fetch_dukascopy(symbol: str, years: float) -> pd.DataFrame:
+    """Fallback: Dukascopy files, 16 at a time, monthly hour files where they exist, else daily minute files."""
+    from concurrent.futures import ThreadPoolExecutor
+    inst, scale = INST[symbol]
+    now = pd.Timestamp.now(tz="UTC")
+    m = (now - pd.Timedelta(days=int(365.25 * years) + 120)).replace(day=1).normalize()
+    months = []
+    while m < now:
+        months.append(m)
+        m = (m + pd.Timedelta(days=32)).replace(day=1)
+
+    def one(path_t0):
+        path, t0 = path_t0
+        return _rows(_get(path), t0, scale)
+
+    with ThreadPoolExecutor(16) as ex:
+        monthly = list(ex.map(one, [(f"{inst}/{m.year}/{m.month - 1:02d}/BID_candles_hour_1.bi5", m) for m in months]))
+        jobs = []
+        for m, got in zip(months, monthly):
+            if not got:
+                d0 = m
+                while d0.month == m.month and d0 <= now:
+                    if d0.dayofweek != 5:
+                        jobs.append((f"{inst}/{d0.year}/{d0.month - 1:02d}/{d0.day:02d}/BID_candles_min_1.bi5", d0))
+                    d0 += pd.Timedelta(days=1)
+        print(f"  Dukascopy {symbol}: {sum(map(bool, monthly))} monthly files, {len(jobs)} daily files to fetch", flush=True)
+        daily = list(ex.map(one, jobs))
+    rows = [r for g in monthly + daily for r in g]
+    if not rows:
+        raise RuntimeError(f"no Dukascopy data for {symbol}")
+    return _frame(rows)
+
+
+def fetch_hourly(symbol: str, years: float) -> pd.DataFrame:
+    tries = []
+    if os.environ.get("OANDA_TOKEN"):
+        tries.append(("OANDA", lambda: fetch_oanda(symbol, years, os.environ["OANDA_TOKEN"])))
+    if os.environ.get("TWELVEDATA_KEY") and symbol in ("EUR_USD", "GBP_USD", "USD_CAD", "XAU_USD"):
+        tries.append(("Twelve Data", lambda: fetch_twelvedata(symbol, years, os.environ["TWELVEDATA_KEY"])))
+    tries.append(("Dukascopy", lambda: fetch_dukascopy(symbol, years)))
+    for name, f in tries:
+        try:
+            h1 = f()
+            print(f"{symbol}: prices from {name}", flush=True)
+            return h1
+        except Exception as e:
+            print(f"{symbol}: {name} failed ({e})", flush=True)
+    raise RuntimeError(f"no price source worked for {symbol}")
 
 
 def to_4h(h1: pd.DataFrame) -> pd.DataFrame:
@@ -144,6 +234,8 @@ def backtest(symbol: str, df: pd.DataFrame, start: pd.Timestamp) -> list[dict]:
     trades = []
     t0 = max(WINDOW - 1, int(np.searchsorted(idx, start)))
     for t in range(t0, n - 1):
+        if (t - t0) % 1000 == 0:
+            print(f"  {symbol}: candle {t - t0}/{n - 1 - t0}, {len(trades)} trades so far", flush=True)
         base = t - WINDOW + 1
         win = df.iloc[base:t + 1]
         zones = d.detect(win)
