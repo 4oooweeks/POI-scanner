@@ -620,7 +620,7 @@ def main() -> None:
         if not token and not a.dry_run and not to_edgelab:
             print(f"[{group}] no {secret} secret and no Edge Lab secrets yet: skipped")
             continue
-        silent = kind == "4h" and not side   # Dec 10 (Otto): side alerts DO buzz the phone
+        silent = False   # Dec 21 (Otto): every alert buzzes, main watchlist included (was: main 4H alerts silent)
         if a.dry_run:
             send = lambda text, png: print("-", text, png)
             say = lambda text: print("=", text)
