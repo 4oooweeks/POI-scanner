@@ -170,7 +170,7 @@ def fetch_dukascopy(symbol: str, years: float) -> pd.DataFrame:
             if not got:
                 d0 = m
                 while d0.month == m.month and d0 <= now:
-                    if d0.dayofweek != 5:
+                    if d0.day_of_week != 5:
                         jobs.append((f"{inst}/{d0.year}/{d0.month - 1:02d}/{d0.day:02d}/BID_candles_min_1.bi5", d0))
                     d0 += pd.Timedelta(days=1)
         print(f"  Dukascopy {symbol}: {sum(map(bool, monthly))} monthly files, {len(jobs)} daily files to fetch", flush=True)
@@ -202,7 +202,7 @@ def to_4h(h1: pd.DataFrame) -> pd.DataFrame:
     """Same New York-aligned 4H candles as the live scanner (scanner.to_4h), without the 500-candle cut."""
     ny = h1.index.tz_convert("America/New_York").tz_localize(None)
     h1 = h1.set_axis(ny)
-    wd, hr = h1.index.dayofweek, h1.index.hour
+    wd, hr = h1.index.day_of_week, h1.index.hour
     h1 = h1[~((wd == 5) | ((wd == 4) & (hr >= 17)) | ((wd == 6) & (hr < 17)))]
     out = h1.resample("4h", offset="1h").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
     now = pd.Timestamp.now(tz="America/New_York").tz_localize(None)
@@ -274,7 +274,7 @@ def backtest(symbol: str, df: pd.DataFrame, start: pd.Timestamp) -> list[dict]:
             targets = {"lq": s["ext"], "mid": entry + (s["ext"] - entry) / 2}
             for k, r in FIXED.items():
                 targets[k] = entry + dr * r * risk
-            row = dict(symbol=symbol, time=str(idx[e]), year=idx[e].year, hour=idx[e].hour, dow=idx[e].dayofweek,
+            row = dict(symbol=symbol, time=str(idx[e]), year=idx[e].year, hour=idx[e].hour, dow=idx[e].day_of_week,
                        dir="long" if dr > 0 else "short", trend=s["trend"], sweep=s["sweep"], chain=s["chain"],
                        bos=s["bos"], lq_front=s["lq"], extreme=s["extreme"], size_atr=round(s["size_atr"], 2),
                        entry=entry, stop=stop, risk=risk, cost_r=round(cost / risk, 4), formed=str(s["formed"]))

@@ -79,7 +79,7 @@ def to_4h(h1: pd.DataFrame, now: pd.Timestamp | None = None, calendar: str = "ny
     ny = h1.index.tz_convert("America/New_York").tz_localize(None)  # wall clock handles summer/winter time
     h1 = h1.set_axis(ny)
     # FX is closed Fri 17:00 to Sun 17:00 New York: drop any stray weekend ticks so candles match TradingView
-    wd, hr = h1.index.dayofweek, h1.index.hour
+    wd, hr = h1.index.day_of_week, h1.index.hour
     h1 = h1[~((wd == 5) | ((wd == 4) & (hr >= 17)) | ((wd == 6) & (hr < 17)))]
     out = h1.resample("4h", offset="1h").agg(
         {"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
@@ -532,6 +532,10 @@ def fetch_market(symbol: str, group: str, calendar: str, td_key: str | None) -> 
             return fetch_oanda(OANDA_NAMES.get(symbol, symbol), oanda)
         except Exception as e:
             print(f"[{group}] {symbol}: OANDA failed ({e}), using backup feed")
+    # US indices: Dukascopy has never answered from GitHub's servers (60 of 60 runs), and Otto reads
+    # indices on the futures chart anyway, so Yahoo futures (ES, NQ, YM) are the main feed now.
+    if symbol in YAHOO and symbol != "GER40":
+        return fetch_yahoo(symbol)
     if symbol in DUKA:
         try:
             return fetch_dukascopy(symbol)
