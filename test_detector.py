@@ -452,3 +452,19 @@ def test_cadchf_dec10_sweep_chain_demand():
     z = [z for z in scanner.daily_pois(df) if z.direction == "bullish" and f"{z.time:%m-%d}" in ("12-09", "12-10")]
     assert z and z[0].sweep and z[0].chain and scanner.side_zone(z[0])
     assert abs(z[0].bottom - 0.5955) < 0.0003
+
+
+def test_brief_day_midnight_new_york_never_early():
+    """Dec 23 (Otto): notifications at midnight NY; too early and he ignores them."""
+    from datetime import datetime, timezone
+    import scanner
+    u = lambda *a: datetime(*a, tzinfo=timezone.utc)
+    assert scanner.brief_day("ny", u(2026, 12, 23, 4, 5)) is None             # 23:05 NY winter: too early
+    assert scanner.brief_day("ny", u(2026, 12, 23, 5, 5)) == "2026-12-23"     # 00:05 NY winter
+    assert scanner.brief_day("ny", u(2026, 7, 7, 4, 5)) == "2026-07-07"       # 00:05 NY summer
+    assert scanner.brief_day("ny", u(2026, 7, 7, 3, 5)) is None               # 23:05 NY summer
+    assert scanner.brief_day("ny", u(2026, 12, 23, 9, 5)) == "2026-12-23"     # late backup run, 04:05 NY
+    assert scanner.brief_day("ny", u(2026, 12, 23, 12, 5)) is None            # 07:05 NY: window over
+    assert scanner.brief_day("ny", u(2026, 12, 26, 5, 5)) is None             # Saturday: FX shut
+    assert scanner.brief_day("utc", u(2026, 12, 26, 5, 5)) == "2026-12-26"    # crypto every day
+    assert scanner.brief_day("ny", u(2026, 12, 28, 5, 5)) == "2026-12-28"     # Monday

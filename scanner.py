@@ -411,6 +411,21 @@ def latest_close(calendar: str, now: datetime | None = None) -> tuple[datetime, 
     return None
 
 
+BRIEF_HOUR_NY = 0      # Dec 23 (Otto): notifications at midnight New York, never earlier
+BRIEF_WINDOW_H = 6     # GitHub cron starts late or drops runs: later backup runs may still send until 06:00 NY
+
+
+def brief_day(calendar: str, now: datetime | None = None) -> str | None:
+    """The New York date whose midnight batch is due now, or None. Never before 00:00 NY.
+    FX/indices: Monday to Friday NY dates (markets shut on the weekend); crypto: every day."""
+    ny = (now or datetime.now(timezone.utc)).astimezone(pd.Timestamp.now(tz="America/New_York").tz)
+    if not (BRIEF_HOUR_NY <= ny.hour < BRIEF_HOUR_NY + BRIEF_WINDOW_H):
+        return None
+    if calendar != "utc" and ny.weekday() >= 5:
+        return None
+    return ny.date().isoformat()
+
+
 # group -> (Telegram token secret, calendar)
 GROUPS = {
     "fx": ("TELEGRAM_TOKEN", "ny"),
@@ -611,13 +626,13 @@ def main() -> None:
         if a.kind != "auto":
             kind = a.kind
         else:
-            lc = latest_close(calendar)
-            done = state.setdefault("_closes", {}) if not a.dry_run else {}
-            if lc is None or done.get(group) == lc[0].isoformat():
-                print(f"[{group}] no new 4H close since last scan: skipped")
+            day = brief_day(calendar)   # Dec 23 (Otto): one batch a day at midnight NY, nothing after 4H closes
+            done = state.setdefault("_brief", {}) if not a.dry_run else {}
+            if day is None or done.get(group) == day:
+                print(f"[{group}] midnight NY batch not due (or already sent): skipped")
                 continue
-            close_key, kind = lc[0].isoformat(), lc[1]
-            print(f"[{group}] handling the {kind} close of {lc[0]:%Y-%m-%d %H:%M} UTC")
+            close_key, kind = day, "daily"
+            print(f"[{group}] midnight NY batch for {day}")
         side = group in SIDE_GROUPS
         token = os.environ.get(secret) or (os.environ.get(SIDE_FALLBACK) if side else None)
         to_edgelab = edgelab.enabled() and not a.dry_run
@@ -700,7 +715,7 @@ def main() -> None:
                 print(f"[{group}] Edge Lab snapshot not sent: {e}")
         print(f"[{group}] {kind} run: {len(markets)} markets scanned, {total} new alerts")
         if close_key and not a.dry_run:
-            state["_closes"][group] = close_key
+            state["_brief"][group] = close_key
     for secret, bot in pending.items():   # each bot's briefing in one go, across its groups
         items = [(cap, png) for _, cap, png in sorted(bot["items"], key=lambda t: t[0], reverse=True)]
         if not items:
