@@ -496,3 +496,27 @@ def test_large_zone_with_no_clean_inner_zone_is_marked_large():
     df.iloc[20, df.columns.get_loc("low")] = 1.000
     d.refine_large(df, [z])
     assert z.large and not z.refined and z.bottom == 1.000
+
+
+def test_learns_otto_takes_pro_trend_lq_zones():
+    """Dec 26: the model learns from Otto's Take/Skip calls and ranks new zones like he would."""
+    import learn, random
+    random.seed(1)
+    rev = []
+    for i in range(90):
+        pro, lq = random.random() < .5, random.random() < .5
+        take = (pro and lq) or (pro and random.random() < .3)
+        rev.append({"review": "Take" if take else "Skip", "kind": "pro trend" if pro else "counter trend",
+                    "tags": ["sweep"] + (["lq"] if lq else []), "dist": 2, "height": 1.2, "group": "fx"})
+    m = learn.Model(rev)
+    assert m.active and m.quiet and m.agree > 0.7
+    good = m.prob({"kind": "pro trend", "tags": ["sweep", "lq"], "dist": 2, "height": 1.2, "group": "fx"})
+    bad = m.prob({"kind": "counter trend", "tags": ["sweep"], "dist": 2, "height": 1.2, "group": "fx"})
+    assert good > 0.7 and bad < 0.15
+    assert m.low_odds([{"fit": bad}]) and not m.low_odds([{"fit": bad}, {"fit": good}])
+
+
+def test_learning_stays_off_with_few_calls():
+    import learn
+    m = learn.Model([{"review": "Take", "kind": "pro trend", "tags": []}] * 10)
+    assert not m.active and m.prob({"kind": "pro trend"}) is None and not m.low_odds([{"fit": None}])

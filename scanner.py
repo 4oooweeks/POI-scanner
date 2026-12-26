@@ -31,6 +31,7 @@ matplotlib.use("Agg")
 import mplfinance as mpf
 
 import edgelab
+import learn
 import pandas as pd
 import requests
 
@@ -661,6 +662,17 @@ def fetch_market(symbol: str, group: str, calendar: str, td_key: str | None) -> 
 
 # ---------- main ----------
 
+MODEL = learn.Model([])   # replaced in main() by one trained on Otto's calls in Omentis
+
+
+def scored(zs: list[dict], group: str) -> list[dict]:
+    """Tag each zone with its group and the model's take probability ("fit"); None until the model is active."""
+    for z in zs:
+        z["group"] = group
+        z["fit"] = None if MODEL.prob(z) is None else round(MODEL.prob(z), 3)
+    return zs
+
+
 def zinfo(symbol: str, zones, df: pd.DataFrame) -> list[dict]:
     """Zone details for Omentis (direction, trend, confluences, refined/large), so the review screen can show them."""
     last, rng = float(df["close"].iloc[-1]), d.avg_range(df)
@@ -710,6 +722,13 @@ def main() -> None:
     ap.add_argument("--kind", choices=["auto", "daily", "4h", "closest"], default="auto")
     ap.add_argument("--only", help="run one group only: fx, indices, crypto or side")
     a = ap.parse_args()
+    global MODEL
+    MODEL = learn.load() if not a.dry_run or os.environ.get("EDGELAB_URL") else learn.Model([])
+    print(f"[learn] {MODEL.n} calls ({MODEL.takes} take, {MODEL.skips} skip), {len(MODEL.missed)} missed; "
+          f"{'active' if MODEL.active else 'not active yet'}{', quiet mode on' if MODEL.quiet else ''}"
+          f"{'' if MODEL.agree is None else f', agrees with you {MODEL.agree:.0%}'}")
+    if edgelab.enabled() and not a.dry_run:
+        edgelab.post({"type": "learn", **MODEL.summary()})
 
     if a.csv:  # offline test
         df = load_csv(a.csv)
@@ -748,14 +767,16 @@ def main() -> None:
             continue
         silent = False   # Dec 21 (Otto): every alert buzzes, main watchlist included (was: main 4H alerts silent)
         if a.dry_run:
-            send = lambda text, png, zones=None: print("-", text, png, [(x["dir"], x["kind"], x["tags"], x.get("refined")) for x in zones or []])
+            send = lambda text, png, zones=None, g=group: print("-", text, png, [(x["dir"], x["kind"], x["tags"], x.get("refined"), x.get("fit")) for x in scored(zones or [], g)])
             say = lambda text: print("=", text)
         else:
             # Dec 14 (Otto): alerts go to Edge Lab (push to iPhone/Mac); Telegram only while its token is set.
             chat = (chat_env or telegram_chat_id(token)) if token else None
             def send(text, png, zones=None, t=token, c=chat, q=silent, g=group):
+                zones = scored(zones or [], g)
+                quiet = q or MODEL.low_odds(zones)   # Dec 26: learned from Otto's calls, low-odds charts arrive without a buzz
                 if to_edgelab:
-                    edgelab.alert(g, text, png, q, zones)
+                    edgelab.alert(g, text, png, quiet, zones)
                 if t:
                     send_photo(t, c, text, png, q)
             def say(text, t=token, c=chat, g=group):
@@ -808,8 +829,10 @@ def main() -> None:
                     by_pair.setdefault(s, []).append(z)
                 bot = pending.setdefault(secret, {"token": token, "chat": None if a.dry_run else chat, "items": [], "groups": set()})
                 bot["groups"].add(group)
-                bot["items"] += [(hp_rank(zs, frames[s]), s.replace("_", ""), chart(frames[s], zs, s, Path(f"/tmp/brief_{s}.png")), zinfo(s, zs, frames[s]))
-                                 for s, zs in by_pair.items()]
+                for s, zs in by_pair.items():   # Dec 26: once it has learned from Otto's calls, his likely takes go first
+                    info = scored(zinfo(s, zs, frames[s]), group)
+                    best = max([z["fit"] for z in info if z["fit"] is not None] or [0.0])
+                    bot["items"].append(((best,) + hp_rank(zs, frames[s]), s.replace("_", ""), chart(frames[s], zs, s, Path(f"/tmp/brief_{s}.png")), info))
                 for s, z, k in picks:   # already shown today: don't send them again as alerts
                     state[alert_key(s, z, k)] = datetime.now(timezone.utc).isoformat(timespec="minutes")
             except Exception as e:  # a failed briefing must not stop the alerts
