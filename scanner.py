@@ -336,20 +336,63 @@ def caption(symbol: str, z: d.Zone, kind: str, dist: float, last: float) -> str:
 
 # Otto's TradingView colours (Dec 8): white background, navy bearish bodies, white bullish bodies
 # with navy outline and wicks, light grey zone boxes.
-NAVY = "#0c3299"   # Dec 11 (Otto): exact TradingView colours
+NAVY = "#001964"   # Dec 26 (Otto): bearish candles #001964 (was #0c3299)
 WICK, EDGE = "#b8b8b8", "#000000"
+GRID, AXIS_TXT, FRAME = "#f0f3fa", "#787b86", "#e0e3eb"   # TradingView light theme
 STYLE = mpf.make_mpf_style(
     base_mpf_style="default",
-    marketcolors=mpf.make_marketcolors(up="#ffffff", down=NAVY, edge=EDGE, wick=WICK, ohlc=NAVY),
-    facecolor="#ffffff", figcolor="#ffffff", edgecolor="#ffffff", gridstyle="",
-    rc={"axes.labelcolor": "#9aa0a6", "xtick.color": "#9aa0a6", "ytick.color": "#9aa0a6",
-        "text.color": "#131722", "font.size": 10},
+    marketcolors=mpf.make_marketcolors(up="#ffffff", down=NAVY, edge={"up": EDGE, "down": NAVY}, wick=WICK, ohlc=NAVY),
+    facecolor="#ffffff", figcolor="#ffffff", edgecolor=FRAME, gridstyle="-", gridcolor=GRID, y_on_right=True,
+    rc={"axes.labelcolor": AXIS_TXT, "xtick.color": AXIS_TXT, "ytick.color": AXIS_TXT, "axes.edgecolor": FRAME,
+        "text.color": "#131722", "font.size": 10, "font.family": "DejaVu Sans", "axes.linewidth": 0.8},
 )
 ZONE_GREY = "#9ea3ad"
 
 
 PRO_FILL, PRO_EDGE = "#dcf2e2", "#6cc28a"   # Dec 11 (Otto): pro-trend zones green, counter-trend grey
 BOX_FILL, BOX_EDGE, LINE_GREY, X_RED, LABEL_GREY = "#f2f2f4", "#c9ccd3", "#8c9199", "#b22833", "#4a4f57"
+
+
+def decimals(symbol: str, price: float) -> int:
+    s = symbol.upper()
+    if "JPY" in s:
+        return 3
+    if s.startswith("XAU") or s in ("US500", "US100", "US30", "GER40"):
+        return 2 if s.startswith("XAU") else 1
+    if "_" in s and len(s) == 7 and not s.endswith("USD") or s in ("EUR_USD", "GBP_USD", "AUD_USD", "NZD_USD"):
+        return 5
+    return 2 if price >= 100 else 4 if price >= 1 else 5
+
+
+def tv_dress(ax, view: pd.DataFrame, symbol: str, right: int) -> None:
+    """Dec 26 (Otto: screenshots too blank): TradingView look. Symbol header with the last candle's OHLC,
+    price scale on the right, light grid, dates along the bottom, dotted last-price line with its price tag."""
+    from matplotlib.ticker import FuncFormatter, MaxNLocator
+    last, prev = view.iloc[-1], view.iloc[-2]
+    dp = decimals(symbol, float(last["close"]))
+    f = lambda v: f"{v:,.{dp}f}"
+    ax.yaxis.set_major_locator(MaxNLocator(nbins=9))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: f(v)))
+    ax.tick_params(axis="both", length=0, labelsize=9, colors=AXIS_TXT, pad=6)
+    for side in ("top", "left"):
+        ax.spines[side].set_visible(False)
+    ch = float(last["close"] - prev["close"])
+    col = "#089981" if ch >= 0 else "#f23645"
+    name = symbol.replace("_", "")
+    lo, hi = ax.get_ylim()
+    ax.set_ylim(lo, hi + (hi - lo) * 0.13)   # headroom so the header never sits on the candles
+    ax.text(0.006, 0.985, f"{name} · 4h", transform=ax.transAxes, ha="left", va="top",
+                   fontsize=12, fontweight="bold", color="#131722", zorder=6)
+    ohlc = f"O {f(last['open'])}   H {f(last['high'])}   L {f(last['low'])}   C {f(last['close'])}   " \
+           f"{'+' if ch >= 0 else '−'}{f(abs(ch))} ({ch / float(prev['close']) * 100:+.2f}%)"
+    ax.text(0.006, 0.935, ohlc, transform=ax.transAxes, ha="left", va="top", fontsize=9.5, color=col, zorder=6)
+    c = float(last["close"])
+    ax.axhline(c, color=col, lw=0.8, ls=(0, (1, 2)), zorder=2)
+    ax.annotate(f(c), xy=(1, c), xycoords=("axes fraction", "data"), xytext=(4, 0), textcoords="offset points",
+                ha="left", va="center", fontsize=9, color="#ffffff", fontweight="bold", annotation_clip=False,
+                bbox={"boxstyle": "square,pad=0.3", "fc": col, "ec": col}, zorder=7)
+    ax.text(0.995, 0.012, "Omentis · POI scanner", transform=ax.transAxes, ha="right", va="bottom",
+            fontsize=8, color="#b2b5be", zorder=6)
 
 
 def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
@@ -364,9 +407,11 @@ def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
     off = len(df) - len(view)                 # df position -> chart x
     x = lambda i: max(i - off, 0)
     right = len(view) + max(8, len(view) // 6)  # empty space on the right, like TradingView
-    fig, axes = mpf.plot(view, type="candle", style=STYLE, figsize=(12, 6), title=symbol.replace("_", ""),
-                         ylabel="", axisoff=True, returnfig=True, xlim=(-1, right))
+    fig, axes = mpf.plot(view, type="candle", style=STYLE, figsize=(13, 6.5), ylabel="", returnfig=True,
+                         xlim=(-1, right), datetime_format="%d %b", xrotation=0, tight_layout=True,
+                         scale_padding={"left": 0.25, "right": 0.9, "top": 0.6, "bottom": 0.5})
     ax = axes[0]
+    tv_dress(ax, view, symbol, right)
     span = view["high"].max() - view["low"].min()
 
     def box(i0, i1, lo, hi, alpha=1.0, label=None, pro=False, z=0):
@@ -394,7 +439,7 @@ def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
             liq(z.lq_idx, min(len(df) - 1, z.lq_idx + 12), z.lq_price, below=not bear)
         box(min(z.idx, z.extreme_idx if z.extreme_idx is not None else z.idx), len(df) + max(6, len(view) // 8), z.bottom, z.top, label="4H",
             pro=z.trend == "pro", z=0.1 + rank * 0.01)
-    fig.savefig(out, dpi=110, bbox_inches="tight", facecolor="#ffffff")
+    fig.savefig(out, dpi=130, bbox_inches="tight", facecolor="#ffffff", pad_inches=0.15)
     import matplotlib.pyplot as plt
     plt.close(fig)
     return out
