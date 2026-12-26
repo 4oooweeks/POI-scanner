@@ -387,10 +387,10 @@ def tv_dress(ax, view: pd.DataFrame, symbol: str, right: int) -> None:
            f"{'+' if ch >= 0 else '−'}{f(abs(ch))} ({ch / float(prev['close']) * 100:+.2f}%)"
     ax.text(0.006, 0.935, ohlc, transform=ax.transAxes, ha="left", va="top", fontsize=9.5, color=col, zorder=6)
     c = float(last["close"])
-    ax.axhline(c, color=col, lw=0.8, ls=(0, (1, 2)), zorder=2)
+    ax.axhline(c, color="#131722", lw=0.8, ls=(0, (1, 2)), zorder=2)   # Dec 26 (Otto): black, not red/green
     ax.annotate(f(c), xy=(1, c), xycoords=("axes fraction", "data"), xytext=(4, 0), textcoords="offset points",
                 ha="left", va="center", fontsize=9, color="#ffffff", fontweight="bold", annotation_clip=False,
-                bbox={"boxstyle": "square,pad=0.3", "fc": col, "ec": col}, zorder=7)
+                bbox={"boxstyle": "square,pad=0.3", "fc": "#131722", "ec": "#131722"}, zorder=7)
     ax.text(0.995, 0.012, "Omentis · POI scanner", transform=ax.transAxes, ha="right", va="bottom",
             fontsize=8, color="#b2b5be", zorder=6)
 
