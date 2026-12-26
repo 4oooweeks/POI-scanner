@@ -152,9 +152,9 @@ def test_scanner_sends_each_alert_once(tmp_path):
     sent = []
     state = {}
     df = make(BEAR)
-    scanner.scan("EUR_USD", df, state, lambda text, png: sent.append(text))
+    scanner.scan("EUR_USD", df, state, lambda text, png, *z: sent.append(text))
     first = len(sent)
-    scanner.scan("EUR_USD", df, state, lambda text, png: sent.append(text))
+    scanner.scan("EUR_USD", df, state, lambda text, png, *z: sent.append(text))
     assert first >= 1 and len(sent) == first
 
 
@@ -468,3 +468,31 @@ def test_brief_day_midnight_new_york_never_early():
     assert scanner.brief_day("ny", u(2026, 12, 26, 5, 5)) is None             # Saturday: FX shut
     assert scanner.brief_day("utc", u(2026, 12, 26, 5, 5)) == "2026-12-26"    # crypto every day
     assert scanner.brief_day("ny", u(2026, 12, 28, 5, 5)) == "2026-12-28"     # Monday
+
+
+def test_large_zone_is_refined_to_the_candle_at_its_extreme():
+    """Dec 26 (Otto, EURJPY/ETH): a zone far taller than an average 4H candle is cut down to the cleaner
+    zone inside it (the extreme candle), keeping the invalidation; the big box stays as the range."""
+    idx = pd.date_range("2026-12-01", periods=40, freq="4h", tz="America/New_York")
+    o = [1.0] * 40
+    df = pd.DataFrame({"open": o, "high": [1.001] * 40, "low": [0.999] * 40, "close": o}, index=idx)
+    z = d.Zone(idx=20, time=idx[20], direction="bearish", top=1.010, bottom=1.000)
+    z.end_idx, z.range_top, z.range_bottom, z.extreme_idx = 20, 1.010, 1.000, 19
+    df.iloc[19, df.columns.get_loc("high")] = 1.010
+    df.iloc[19, df.columns.get_loc("low")] = 1.0068
+    d.refine_large(df, [z])
+    assert z.refined and not z.large
+    assert z.top == 1.010 and abs(z.bottom - 1.0068) < 1e-9
+    assert z.range_bottom == 1.000
+
+
+def test_large_zone_with_no_clean_inner_zone_is_marked_large():
+    idx = pd.date_range("2026-12-01", periods=40, freq="4h", tz="America/New_York")
+    o = [1.0] * 40
+    df = pd.DataFrame({"open": o, "high": [1.001] * 40, "low": [0.999] * 40, "close": o}, index=idx)
+    z = d.Zone(idx=20, time=idx[20], direction="bearish", top=1.010, bottom=1.000)
+    z.end_idx = 20
+    df.iloc[20, df.columns.get_loc("high")] = 1.010
+    df.iloc[20, df.columns.get_loc("low")] = 1.000
+    d.refine_large(df, [z])
+    assert z.large and not z.refined and z.bottom == 1.000

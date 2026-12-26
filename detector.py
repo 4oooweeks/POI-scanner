@@ -25,6 +25,7 @@ CHAIN_TOLERANCE = 0.1      # "touch" for chains allows this x average range (fee
 LQ_NEAR = 1.0              # Dec 9 (Otto): LQ in front must rest "near" the zone edge: within this x avg 4H range
 SWEEP_WINDOW = 2
 RANGE_LOOKBACK = 3         # range zone reaches back to the last opposite swing within this many candles
+MAX_ZONE_RATIO = 2.0       # Dec 26 (Otto): zones taller than this x avg 4H range are too large: refine to the cleaner zone inside
 RANGE_MAX = 3.0            # a range zone taller than this x average range is not a base: keep refined only           # the sweep can be made by C1 or up to this many candles before it
 
 
@@ -44,6 +45,8 @@ class Zone:
     bos: bool = False
     extreme: bool = False    # sits at a structural swing high/low (Otto, Dec 10: the cleaner zones)
     extreme_idx: int | None = None   # candle of that swing extreme
+    refined: bool = False    # Dec 26: cut down from a zone that was too large
+    large: bool = False      # still too large after refining (ranked last)
     used_idx: int | None = None   # Dec 11 (Otto): touched, then price ran past the leg's low/high = job done
     trend: str | None = None   # Dec 11 (Otto): 'pro' or 'counter' vs the daily trend (green vs grey on charts)
     invalid_idx: int | None = None   # price traded past the far edge (Otto, Dec 10: only this kills a zone)
@@ -168,6 +171,38 @@ def extend_to_internal(df: pd.DataFrame, zones: list[Zone], liq) -> None:
             z.top = max(z.top, max(x[2] for x in s))
         else:
             z.bottom = min(z.bottom, min(x[2] for x in s))
+
+
+def refine_large(df: pd.DataFrame, zones: list[Zone]) -> None:
+    """Dec 26 (Otto, EURJPY / ETHUSD): a zone taller than MAX_ZONE_RATIO x avg 4H range is too large to trade,
+    but there is often a cleaner, smaller zone inside it. Try, in order:
+      1. the candle that made the zone's extreme (supply: highest high), from its far wick to the zone's edge,
+         so the invalidation stays where it was;
+      2. the first candle of the move (the FVG candle) on its own.
+    The first one between MIN_ZONE_RATIO and MAX_ZONE_RATIO x avg range becomes the zone; the big box is kept
+    as the range zone. If none fits, the zone stays as it is and is marked large."""
+    h, l = df["high"].to_numpy(), df["low"].to_numpy()
+    rng = (df["high"] - df["low"]).rolling(ATR_PERIOD, min_periods=1).mean().to_numpy()
+    for z in zones:
+        r = rng[z.idx]
+        if z.top - z.bottom <= MAX_ZONE_RATIO * r:
+            continue
+        a = z.extreme_idx if z.extreme_idx is not None else z.idx
+        span = range(min(a, z.idx), min(z.end_idx + 1, len(df) - 1) + 1)
+        if z.direction == "bearish":
+            k = max(span, key=lambda j: h[j])
+            cands = [(l[k], z.top), (l[z.idx], h[z.idx])]
+        else:
+            k = min(span, key=lambda j: l[j])
+            cands = [(z.bottom, h[k]), (l[z.idx], h[z.idx])]
+        for bot, top in cands:
+            if MIN_ZONE_RATIO * r <= top - bot <= MAX_ZONE_RATIO * r and z.bottom <= bot < top <= z.top:
+                z.range_top, z.range_bottom = max(z.range_top, z.top), min(z.range_bottom, z.bottom)
+                z.top, z.bottom, z.refined = top, bot, True
+                z.notes.append("refined from a larger zone")
+                break
+        else:
+            z.large = True
 
 
 def mark_invalidation(df: pd.DataFrame, zones: list[Zone]) -> None:
@@ -468,6 +503,7 @@ def detect(df: pd.DataFrame) -> list[Zone]:
     swings = structure_swings(df)
     extend_to_extreme(df, zones, swings)
     extend_to_internal(df, zones, liq)
+    refine_large(df, zones)
     zones = drop_small(df, zones)
     mark_invalidation(df, zones)
     mark_mitigation(df, zones)

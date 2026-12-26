@@ -60,6 +60,8 @@ jobs:
         env:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
           OANDA_TOKEN: ${{ secrets.OANDA_TOKEN }}
+          FXCM_TOKEN: ${{ secrets.FXCM_TOKEN }}
+          FXCM_HOST: ${{ secrets.FXCM_HOST }}
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_TOKEN_CRYPTO: ${{ secrets.TELEGRAM_TOKEN_CRYPTO }}
           TELEGRAM_TOKEN_SIDE: ${{ secrets.TELEGRAM_TOKEN_SIDE }}

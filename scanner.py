@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime, timezone
@@ -104,6 +105,48 @@ def fetch_twelvedata(symbol: str, key: str, calendar: str = "ny") -> pd.DataFram
         Path(os.environ["EXPORT_DIR"]).mkdir(parents=True, exist_ok=True)
         df.to_csv(Path(os.environ["EXPORT_DIR"]) / f"{symbol}_1h.csv")
     return to_4h(df[["open", "high", "low", "close"]].astype(float), calendar=calendar)
+
+
+# FXCM (Dec 26, Otto): his broker. Zones, wicks and mitigation should match the chart he trades on.
+# Socket REST API: open a socket.io session (polling handshake is enough), then call the REST endpoints
+# with "Bearer <session id><token>". A demo-account token works (Trading Station Web > Token Management).
+FXCM_HOST = os.environ.get("FXCM_HOST") or "https://api-demo.fxcm.com"
+_FXCM: dict = {}
+
+
+def _fxcm_session(token: str) -> tuple[str, dict]:
+    if _FXCM.get("sid"):
+        return _FXCM["sid"], _FXCM["offers"]
+    r = requests.get(f"{FXCM_HOST}/socket.io/", params={"EIO": 3, "transport": "polling", "access_token": token}, timeout=30)
+    r.raise_for_status()
+    m = re.search(r'"sid"\s*:\s*"([^"]+)"', r.text)
+    if not m:
+        raise RuntimeError(f"FXCM handshake: no session id ({r.text[:120]})")
+    sid = m.group(1)
+    h = {"Authorization": f"Bearer {sid}{token}", "Accept": "application/json"}
+    o = requests.get(f"{FXCM_HOST}/trading/get_model", params={"models": "Offer"}, headers=h, timeout=30)
+    o.raise_for_status()
+    offers = {x["currency"].replace("/", "_"): x["offerId"] for x in o.json().get("offers", [])}
+    if not offers:
+        raise RuntimeError("FXCM: no offers returned (token not active?)")
+    _FXCM.update(sid=sid, offers=offers, headers=h)
+    return sid, offers
+
+
+def fetch_fxcm(symbol: str, token: str) -> pd.DataFrame:
+    """1H bid candles from FXCM (what its TradingView feed shows), turned into New York-aligned 4H candles."""
+    _, offers = _fxcm_session(token)
+    if symbol not in offers:
+        raise RuntimeError(f"FXCM has no {symbol}")
+    r = requests.get(f"{FXCM_HOST}/candles/{offers[symbol]}/H1", params={"num": 2000}, headers=_FXCM["headers"], timeout=60)
+    r.raise_for_status()
+    rows = r.json().get("candles") or []
+    if not rows:
+        raise RuntimeError(f"FXCM: no candles for {symbol}")
+    # [time, bidopen, bidclose, bidhigh, bidlow, askopen, askclose, askhigh, asklow, tickqty]
+    df = pd.DataFrame([(c[0], c[1], c[3], c[4], c[2]) for c in rows], columns=["time", "open", "high", "low", "close"])
+    df.index = pd.to_datetime(df.pop("time"), unit="s", utc=True)
+    return to_4h(df.astype(float).sort_index())
 
 
 # Indices: Twelve Data's free plan has none, so use Yahoo futures (trade ~23h like CFDs).
@@ -477,12 +520,13 @@ HP_SET = ("sweep", "chain", "LQ")
 
 def hp_rank(zones, df: pd.DataFrame | None = None) -> tuple:
     """Dec 11 (Otto): charts go out from most HP to least HP. A pair ranks by its best zone:
-    HP confluences (sweep, chain, LQ in front), then pro-trend, then all confluences, then nearest."""
+    not too large, then HP confluences (sweep, chain, LQ in front), then pro-trend, then all confluences, then nearest."""
     last = float(df["close"].iloc[-1]) if df is not None else 0.0
     rng = d.avg_range(df) if df is not None else 1.0
     def key(z):
         dist = max((z.bottom - last) if z.direction == "bearish" else (last - z.top), 0.0) / rng if df is not None else 0
-        return (sum(c in HP_SET for c in z.confluences), z.trend == "pro", z.score, -dist)
+        # Dec 26: zones still too large after refining go last
+        return (not z.large, sum(c in HP_SET for c in z.confluences), z.trend == "pro", z.score, -dist)
     return max(key(z) for z in zones)
 
 
@@ -541,6 +585,12 @@ OANDA_NAMES = {"GER40": "DE30_EUR", "US500": "SPX500_USD", "US100": "NAS100_USD"
 
 
 def fetch_market(symbol: str, group: str, calendar: str, td_key: str | None) -> pd.DataFrame:
+    fxcm = os.environ.get("FXCM_TOKEN")
+    if fxcm and group in ("fx", "side"):
+        try:
+            return fetch_fxcm(symbol, fxcm)
+        except Exception as e:
+            print(f"[{group}] {symbol}: FXCM failed ({e}), using backup feed")
     oanda = os.environ.get("OANDA_TOKEN")
     if oanda and group in ("fx", "indices", "side"):
         try:
@@ -565,6 +615,18 @@ def fetch_market(symbol: str, group: str, calendar: str, td_key: str | None) -> 
 
 
 # ---------- main ----------
+
+def zinfo(symbol: str, zones, df: pd.DataFrame) -> list[dict]:
+    """Zone details for Omentis (direction, trend, confluences, refined/large), so the review screen can show them."""
+    last, rng = float(df["close"].iloc[-1]), d.avg_range(df)
+    out = []
+    for z in zones:
+        dist = max((z.bottom - last) if z.direction == "bearish" else (last - z.top), 0.0) / rng
+        x = edgelab.zone_dict(symbol, z, dist)
+        x.update(refined=bool(z.refined), large=bool(z.large), height=round((z.top - z.bottom) / rng, 2))
+        out.append(x)
+    return out
+
 
 def scan(symbol: str, df: pd.DataFrame, state: dict, send, side: bool = False) -> int:
     zones = d.detect(df)
@@ -591,7 +653,7 @@ def scan(symbol: str, df: pd.DataFrame, state: dict, send, side: bool = False) -
         state[key] = datetime.now(timezone.utc).isoformat(timespec="minutes")
         sent += 1
     if new:   # Otto (Dec 8): one image per pair with all its new zones, never the same chart twice
-        send(("Side · " if side else "") + caption(symbol, new[0], "", 0, last), chart(df, new, symbol, Path(f"/tmp/{symbol}_alerts.png")))
+        send(("Side · " if side else "") + caption(symbol, new[0], "", 0, last), chart(df, new, symbol, Path(f"/tmp/{symbol}_alerts.png")), zinfo(symbol, new, df))
     return sent
 
 
@@ -641,14 +703,14 @@ def main() -> None:
             continue
         silent = False   # Dec 21 (Otto): every alert buzzes, main watchlist included (was: main 4H alerts silent)
         if a.dry_run:
-            send = lambda text, png: print("-", text, png)
+            send = lambda text, png, zones=None: print("-", text, png, [(x["dir"], x["kind"], x["tags"], x.get("refined")) for x in zones or []])
             say = lambda text: print("=", text)
         else:
             # Dec 14 (Otto): alerts go to Edge Lab (push to iPhone/Mac); Telegram only while its token is set.
             chat = (chat_env or telegram_chat_id(token)) if token else None
-            def send(text, png, t=token, c=chat, q=silent, g=group):
+            def send(text, png, zones=None, t=token, c=chat, q=silent, g=group):
                 if to_edgelab:
-                    edgelab.alert(g, text, png, q)
+                    edgelab.alert(g, text, png, q, zones)
                 if t:
                     send_photo(t, c, text, png, q)
             def say(text, t=token, c=chat, g=group):
@@ -659,7 +721,7 @@ def main() -> None:
 
         markets = []
         for s in symbols:
-            uses_td = not (os.environ.get("OANDA_TOKEN") and group in ("fx", "indices", "side")) and s not in YAHOO and s not in DUKA
+            uses_td = not ((os.environ.get("OANDA_TOKEN") and group in ("fx", "indices", "side")) or (os.environ.get("FXCM_TOKEN") and group in ("fx", "side"))) and s not in YAHOO and s not in DUKA
             if td_key and calls and uses_td:
                 time.sleep(8)  # free plan: 8 requests a minute
             calls += 1
@@ -701,7 +763,7 @@ def main() -> None:
                     by_pair.setdefault(s, []).append(z)
                 bot = pending.setdefault(secret, {"token": token, "chat": None if a.dry_run else chat, "items": [], "groups": set()})
                 bot["groups"].add(group)
-                bot["items"] += [(hp_rank(zs, frames[s]), s.replace("_", ""), chart(frames[s], zs, s, Path(f"/tmp/brief_{s}.png")))
+                bot["items"] += [(hp_rank(zs, frames[s]), s.replace("_", ""), chart(frames[s], zs, s, Path(f"/tmp/brief_{s}.png")), zinfo(s, zs, frames[s]))
                                  for s, zs in by_pair.items()]
                 for s, z, k in picks:   # already shown today: don't send them again as alerts
                     state[alert_key(s, z, k)] = datetime.now(timezone.utc).isoformat(timespec="minutes")
@@ -717,14 +779,15 @@ def main() -> None:
         if close_key and not a.dry_run:
             state["_brief"][group] = close_key
     for secret, bot in pending.items():   # each bot's briefing in one go, across its groups
-        items = [(cap, png) for _, cap, png in sorted(bot["items"], key=lambda t: t[0], reverse=True)]
+        ranked = sorted(bot["items"], key=lambda t: t[0], reverse=True)
+        items = [(cap, png) for _, cap, png, _ in ranked]
         if not items:
             continue
         day = today_sydney().isoformat()
         if edgelab.enabled() and not a.dry_run:   # Edge Lab: each chart stored quietly, one push for the briefing
             g = ",".join(sorted(bot.get("groups", []))) or "fx"
-            for cap, png in items:
-                edgelab.alert(g, cap, png, True)
+            for _, cap, png, zs in ranked:
+                edgelab.alert(g, cap, png, True, zs)
             edgelab.briefing(g, f"{date_header(today_sydney())}\n{len(items)} pairs with HP 4H POIs: " + ", ".join(cap for cap, _ in items[:12]))
         if not bot["token"]:
             continue

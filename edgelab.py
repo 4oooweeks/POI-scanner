@@ -53,10 +53,12 @@ def symbol_of(text: str) -> str:
     return words[0] if words else ""
 
 
-def alert(group: str, text: str, png: Path | None, silent: bool) -> bool:
+def alert(group: str, text: str, png: Path | None, silent: bool, zones: list[dict] | None = None) -> bool:
     now = datetime.now(timezone.utc).isoformat(timespec="minutes")
     sym = symbol_of(text)
+    z0 = (zones or [{}])[0]
     return post({"type": "alert", "group": group, "symbol": sym, "caption": text, "silent": silent,
+                 "dir": {"bearish": "Short", "bullish": "Long"}.get(z0.get("dir"), ""), "zones": zones or [],
                  "key": f"{group}|{Path(png).name if png else sym}|{now}", "chart": _b64(png)})
 
 
