@@ -751,7 +751,7 @@ def main() -> None:
             for s, z, dist in pick:
                 by_pair.setdefault(s, []).append(z)
             for s, zs in by_pair.items():
-                send(f"{s.replace('_', '')} 4H POI", chart(frames[s], zs, s, Path(f"/tmp/closest_{s}.png")))
+                send(f"{s.replace('_', '')} 4H POI", chart(frames[s], zs, s, Path(f"/tmp/closest_{s}.png")), zinfo(s, zs, frames[s]))
             print(f"[{group}] closest: {len(rows)} live zones listed")
             continue
         if kind == "daily":  # Otto (Dec 8/11): date line + one chart per pair, most HP first, per bot
