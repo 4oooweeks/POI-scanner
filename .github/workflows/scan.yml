@@ -12,9 +12,13 @@ on:
         description: "closest = zones nearest price now, daily = full briefing, 4h = new alerts only"
         default: closest
         type: choice
-        options: [closest, daily, 4h, review, probe]
+        options: [closest, daily, 4h, review, probe, diagnose]
       group:
         description: "only this group (fx, indices, crypto, side); empty = all"
+        default: ""
+        type: string
+      query:
+        description: "diagnose: SYMBOL:bearish|bullish:bottom:top[:group];... (why a zone was missed)"
         default: ""
         type: string
 
@@ -49,13 +53,18 @@ jobs:
           git add -f review_charts
           git commit -qm "Review charts"
           git push -fq origin review
+      - if: github.event.inputs.kind == 'diagnose'    # why did the scanner miss these zones? sends nothing
+        run: python diagnose.py "${{ github.event.inputs.query }}"
+        env:
+          TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
+          OANDA_TOKEN: ${{ secrets.OANDA_TOKEN }}
       - if: github.event.inputs.kind == 'probe'    # test crypto + indices data, send nothing
         run: |
           python scanner.py --kind daily --dry-run --only crypto
           python scanner.py --kind daily --dry-run --only indices
         env:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
-      - if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe'
+      - if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe' && github.event.inputs.kind != 'diagnose'
         run: python scanner.py --kind ${{ github.event.inputs.kind || 'auto' }} ${{ github.event.inputs.group && format('--only {0}', github.event.inputs.group) || '' }}
         env:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
@@ -69,7 +78,7 @@ jobs:
           EDGELAB_URL: ${{ secrets.EDGELAB_URL }}
           EDGELAB_KEY: ${{ secrets.EDGELAB_KEY }}
       - name: Save alert memory
-        if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe'
+        if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe' && github.event.inputs.kind != 'diagnose'
         run: |
           git config user.name "poi-scanner"
           git config user.email "poi-scanner@users.noreply.github.com"
