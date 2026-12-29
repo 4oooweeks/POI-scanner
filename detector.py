@@ -216,6 +216,19 @@ def mark_invalidation(df: pd.DataFrame, zones: list[Zone]) -> None:
                 break
 
 
+def dedupe_same_leg(zones: list[Zone]) -> list[Zone]:
+    """Dec 29 (Otto, LINKUSD: "marked up as two supplies when there is only 1"). Several gaps in one leg
+    each get extended to the same swing extreme (and refined to the same candle), giving copies of one zone.
+    Same direction + same extreme candle + overlapping boxes = one zone: keep the first (origin of the move)."""
+    out: list[Zone] = []
+    for z in sorted(zones, key=lambda z: z.idx):
+        if any(o.direction == z.direction and o.extreme_idx is not None and o.extreme_idx == z.extreme_idx
+               and min(o.top, z.top) > max(o.bottom, z.bottom) for o in out):
+            continue
+        out.append(z)
+    return out
+
+
 def drop_small(df: pd.DataFrame, zones: list[Zone]) -> list[Zone]:
     rng = (df["high"] - df["low"]).rolling(ATR_PERIOD, min_periods=1).mean().to_numpy()
     return [z for z in zones if (z.top - z.bottom) >= MIN_ZONE_RATIO * rng[z.idx]]
@@ -504,6 +517,7 @@ def detect(df: pd.DataFrame) -> list[Zone]:
     extend_to_extreme(df, zones, swings)
     extend_to_internal(df, zones, liq)
     refine_large(df, zones)
+    zones = dedupe_same_leg(zones)
     zones = drop_small(df, zones)
     mark_invalidation(df, zones)
     mark_mitigation(df, zones)

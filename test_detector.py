@@ -520,3 +520,22 @@ def test_learning_stays_off_with_few_calls():
     import learn
     m = learn.Model([{"review": "Take", "kind": "pro trend", "tags": []}] * 10)
     assert not m.active and m.prob({"kind": "pro trend"}) is None and not m.low_odds([{"fit": None}])
+
+
+def test_one_zone_per_leg_extreme():
+    """Dec 29 (Otto, LINKUSD): two supplies listed where there is only one. Gaps in the same leg that
+    extend to the same swing extreme must come out as a single zone."""
+    import glob
+    from pathlib import Path
+    import pytest
+    files = glob.glob(str(Path(__file__).parent / "tests_data/gt_2026-12-22/*.csv"))
+    if not files:
+        pytest.skip("test candles not in the repo")
+    for f in files:
+        df = pd.read_csv(f, index_col=0)
+        df.index = pd.to_datetime(df.index, utc=True)
+        zs = d.detect(df)
+        for i, a in enumerate(zs):
+            for b in zs[i + 1:]:
+                same = a.direction == b.direction and a.extreme_idx == b.extreme_idx
+                assert not (same and min(a.top, b.top) > max(a.bottom, b.bottom)), f"{f}: duplicate zone {a.idx}/{b.idx}"
