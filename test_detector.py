@@ -50,18 +50,17 @@ def test_alert_in_range():
 
 
 def test_mitigation_kills_zone():
-    """Dec 30 (Otto): a shallow wick keeps the zone alive; trading halfway into it mitigates it."""
+    """Dec 30 PM (Otto): a single wick into the zone mitigates it."""
     z0 = bear_zone(d.detect(make(BEAR)))
     hgt = z0.top - z0.bottom
     shallow = z0.bottom + hgt * 0.2
     rows = BEAR + [(1.0955, shallow, 1.0950, 1.0960)]
-    assert bear_zone(d.detect(make(rows))).mitigated_idx is None
-    deep = z0.bottom + hgt * 0.6
-    rows = BEAR + [(1.0955, deep, 1.0950, 1.0960)]
     df = make(rows)
-    z = bear_zone(d.detect(df))
-    assert z.mitigated_idx == len(rows) - 1
+    assert bear_zone(d.detect(df)).mitigated_idx == len(rows) - 1
     assert not any(a.idx == 7 for a, _, _ in d.alerts(df))
+    below = z0.bottom - hgt * 0.1
+    rows = BEAR + [(1.0955, below, 1.0950, 1.0960)]
+    assert bear_zone(d.detect(make(rows))).mitigated_idx is None
 
 
 def test_no_alert_without_confluence():

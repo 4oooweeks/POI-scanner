@@ -234,7 +234,7 @@ def drop_small(df: pd.DataFrame, zones: list[Zone]) -> list[Zone]:
     return [z for z in zones if (z.top - z.bottom) >= MIN_ZONE_RATIO * rng[z.idx]]
 
 
-MITIGATION_DEPTH = 0.5   # Dec 30 (Otto): a shallow wick keeps the zone; it's mitigated once price reaches halfway in
+MITIGATION_DEPTH = 0.0   # Dec 30 PM (Otto, ETH chart): "if it's been mitigated with a single wick it's over". Was 0.5 earlier that day
 
 
 def mark_mitigation(df: pd.DataFrame, zones: list[Zone]) -> None:
