@@ -69,7 +69,7 @@ jobs:
         run: |
           if [ -n "$FXCM_USER" ]; then
             docker run --rm -e FXCM_USER -e FXCM_PASS -e FXCM_CONN -v "$PWD":/w -w /w python:3.7-slim \
-              sh -c "pip install -q forexconnect numpy && python fxcm_fetch.py"
+              sh -c "pip install -q forexconnect numpy pandas python-dateutil pytz && python fxcm_fetch.py"
           else echo "no FXCM secrets yet"; fi
         env:
           FXCM_USER: ${{ secrets.FXCM_USER }}
