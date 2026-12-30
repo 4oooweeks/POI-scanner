@@ -50,7 +50,14 @@ def test_alert_in_range():
 
 
 def test_mitigation_kills_zone():
-    rows = BEAR + [(1.0955, 1.0992, 1.0950, 1.0960)]  # wick touches 1.0990
+    """Dec 30 (Otto): a shallow wick keeps the zone alive; trading halfway into it mitigates it."""
+    z0 = bear_zone(d.detect(make(BEAR)))
+    hgt = z0.top - z0.bottom
+    shallow = z0.bottom + hgt * 0.2
+    rows = BEAR + [(1.0955, shallow, 1.0950, 1.0960)]
+    assert bear_zone(d.detect(make(rows))).mitigated_idx is None
+    deep = z0.bottom + hgt * 0.6
+    rows = BEAR + [(1.0955, deep, 1.0950, 1.0960)]
     df = make(rows)
     z = bear_zone(d.detect(df))
     assert z.mitigated_idx == len(rows) - 1
@@ -316,16 +323,14 @@ def test_ground_truth_dec9():
     assert found >= 8
 
 
-def test_side_feed_only_sweep_and_chain_and_silent():
-    """Dec 10 (Otto): other FX pairs go to a quiet side feed with 4H sweep + chain zones only."""
+def test_side_feed_shows_the_same_zones_as_main():
+    """Dec 30 (Otto): the Dec 10 sweep + chain only rule is gone; side and crypto get every confluence zone."""
     import scanner
     g = scanner.read_markets()
     assert "USD_CHF" in g["side"] and "CAD_CHF" in g["side"]
     assert not set(g["side"]) & set(g["fx"])          # main pairs never doubled up
     z = d.Zone(idx=0, time=pd.Timestamp("2026-12-10"), direction="bullish", top=1.0, bottom=0.9)
-    z.sweep, z.chain = True, False
-    assert not scanner.side_zone(z)
-    z.chain = True
+    z.sweep, z.chain, z.lq = False, False, True
     assert scanner.side_zone(z)
 
 

@@ -234,12 +234,18 @@ def drop_small(df: pd.DataFrame, zones: list[Zone]) -> list[Zone]:
     return [z for z in zones if (z.top - z.bottom) >= MIN_ZONE_RATIO * rng[z.idx]]
 
 
+MITIGATION_DEPTH = 0.5   # Dec 30 (Otto): a shallow wick keeps the zone; it's mitigated once price reaches halfway in
+
+
 def mark_mitigation(df: pd.DataFrame, zones: list[Zone]) -> None:
-    """A zone is mitigated by the first candle after C3 that touches it."""
+    """A zone is mitigated by the first candle after C3 that trades at least halfway into it (Dec 30: was any touch,
+    which killed his USDCHF and ETH zones on a shallow wick)."""
     h, l = df["high"].to_numpy(), df["low"].to_numpy()
     for z in zones:
+        mid = z.bottom + (z.top - z.bottom) * MITIGATION_DEPTH
         for j in range(z.end_idx + 3, len(df)):
-            if l[j] <= z.top and h[j] >= z.bottom:
+            deep = (h[j] >= mid and l[j] <= z.top) if z.direction == "bearish" else (l[j] <= mid and h[j] >= z.bottom)
+            if deep:
                 z.mitigated_idx = j
                 break
 

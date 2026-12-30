@@ -534,8 +534,9 @@ SIDE_FALLBACK = "TELEGRAM_TOKEN"
 
 
 def side_zone(z: d.Zone) -> bool:
-    """Dec 10 (Otto): the side feed only shows 4H sweep + chain zones."""
-    return z.sweep and z.chain
+    """Side and crypto feeds: same zones as the main feed. Dec 30 (Otto): removed the Dec 10 sweep + chain only
+    rule, it hid his AUDJPY, XRP and ETH zones (LQ in front + pro trend). The scanner's learning ranks them now."""
+    return True
 
 
 def read_markets(path: Path = HERE / "markets.txt") -> dict[str, list[str]]:
