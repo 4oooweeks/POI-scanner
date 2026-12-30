@@ -623,6 +623,7 @@ def tier(z) -> int:
 TIER_TAG = {3: "A+ ", 2: "A ", 1: "", 0: ""}
 
 
+MAX_PER_CHART = 2   # Dec 30 (Otto): 2 zones max per chart
 PER_SIDE = 2   # Otto, Dec 10: up to 2 supply zones above and 2 demand zones below
 
 
@@ -889,6 +890,11 @@ def main() -> None:
                 by_pair = {}
                 for s, z, _ in picks:   # one chart per pair with all its zones
                     by_pair.setdefault(s, []).append(z)
+                for s in by_pair:   # Dec 30 (Otto): 2 zones max per chart, cleanest first, then nearest
+                    last, rng = float(frames[s]["close"].iloc[-1]), d.avg_range(frames[s])
+                    far = lambda z: max((z.bottom - last) if z.direction == "bearish" else (last - z.top), 0.0) / rng
+                    by_pair[s] = sorted(by_pair[s], key=lambda z: (-tier(z), -sum(c in HP_SET for c in z.confluences), far(z)))[:MAX_PER_CHART]
+                picks = [(s, z, k) for s, z, k in picks if z in by_pair.get(s, [])]
                 bot = pending.setdefault(secret, {"token": token, "chat": None if a.dry_run else chat, "items": [], "groups": set()})
                 bot["groups"].add(group)
                 for s, zs in by_pair.items():   # Dec 26: once it has learned from Otto's calls, his likely takes go first
