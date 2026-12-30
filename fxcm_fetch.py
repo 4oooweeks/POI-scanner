@@ -39,7 +39,7 @@ def main():
     start = end - dt.timedelta(days=DAYS)
     ok = 0
     with ForexConnect() as fx:
-        fx.login(user, pwd, "www.fxcorporate.com/Hosts.jsp", conn)
+        fx.login(user, pwd, os.environ.get("FXCM_URL") or "https://www.fxcorporate.com/Hosts.jsp", conn)
         for sym in symbols():
             inst = sym.replace("_", "/")
             try:
