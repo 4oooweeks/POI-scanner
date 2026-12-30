@@ -412,6 +412,11 @@ def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
                          xlim=(-1, right), datetime_format="%d %b", xrotation=0, tight_layout=True,
                          scale_padding={"left": 0.25, "right": 0.9, "top": 0.6, "bottom": 0.5})
     ax = axes[0]
+    # Dec 30 (Otto: US100 zone not on the chart): zoom out so every zone and its range box is in view
+    zlo = min([view["low"].min()] + [min(z.bottom, z.range_bottom) for z in zones])
+    zhi = max([view["high"].max()] + [max(z.top, z.range_top) for z in zones])
+    pad = (zhi - zlo) * 0.05
+    ax.set_ylim(zlo - pad, zhi + pad)
     tv_dress(ax, view, symbol, right)
     span = view["high"].max() - view["low"].min()
 

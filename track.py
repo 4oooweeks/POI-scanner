@@ -15,7 +15,7 @@ The trade, the same for every zone:
   how far these zones really run (your backtest data was capped at the target).
   RR is left empty: the target is yours to choose. The DB's formulas work from Max R.
 
-Runs after each scan (scan.yml). Needs NOTION_TOKEN (already set) and the Omentis secrets (reviews).
+Runs after each scan (scan.yml). Needs the Omentis secrets: it reads your calls and writes the rows through Omentis.
 """
 from __future__ import annotations
 
@@ -27,7 +27,6 @@ import pandas as pd
 
 import learn
 import scanner
-from notion_reviews import Notion
 
 ZONES_DS = os.environ.get("NOTION_ZONES_DS", "43954e4d-9822-815b-9911-000bbac69341")
 HOLD = 30        # 4H candles after the fill = 5 trading days (backtest rule for Max R)
@@ -117,26 +116,28 @@ def props(r: dict, res: dict) -> dict:
 
 
 def main() -> None:
-    token = os.environ.get("NOTION_TOKEN")
-    if not token:
-        print("[track] no NOTION_TOKEN: skipped")
+    """Reads your calls from Omentis, follows each zone, and writes the rows back through Omentis
+    (Omentis has access to Edge Lab in Notion; the scanner's own Notion connection doesn't)."""
+    url, key = os.environ.get("EDGELAB_URL"), os.environ.get("EDGELAB_KEY")
+    if not (url and key):
+        print("[track] no Omentis secrets: skipped")
         return
-    model = learn.load()
-    calls = [r for r in model.reviews if not r.get("missed") and r.get("review") in ("Take", "Skip") and r.get("lo") is not None]
+    import requests
+    r0 = requests.get(url, headers={"x-scanner-key": key}, timeout=90)
+    r0.raise_for_status()
+    j = r0.json()
+    calls = [r for r in j.get("reviews") or [] if not r.get("missed") and r.get("review") in ("Take", "Skip") and r.get("lo") is not None]
+    have = {k: (v.get("id"), v.get("status")) for k, v in (j.get("tracked") or {}).items()}
     if not calls:
         print("[track] no reviewed zones yet")
         return
-    n = Notion(token)
-    have = {}
-    for page in n.query(ZONES_DS, {"property": "Taken", "select": {"equals": "Scanner"}}):
-        k = "".join(t["plain_text"] for t in page["properties"].get("Scanner key", {}).get("rich_text", []))
-        st = (page["properties"].get("Status", {}).get("select") or {}).get("name")
-        have[k] = (page["id"], st)
-    M, frames = markets(), {}
+    M, frames, rows, seen = markets(), {}, [], set()
     td = os.environ.get("TWELVEDATA_KEY")
-    made = updated = 0
     for r in calls:
         k = key_of(r)
+        if k in seen:
+            continue   # the same zone sent twice on one chart is logged once
+        seen.add(k)
         page_id, st = have.get(k, (None, None))
         if st in ("Stopped", "Done", "Never filled"):
             continue   # finished: nothing to update
@@ -154,16 +155,11 @@ def main() -> None:
         if df is None:
             continue
         res = follow(df, r)
-        body = props(r, res)
-        if page_id:
-            n.call("PATCH", f"/pages/{page_id}", {"properties": body})
-            updated += 1
-        else:
-            page = n.call("POST", "/pages", {"parent": {"type": "data_source_id", "data_source_id": ZONES_DS}, "properties": body})
-            have[k] = (page["id"], res["status"])   # the same zone sent twice on one chart is logged once
-            made += 1
+        rows.append({"id": page_id, "properties": props(r, res)})
         print(f"[track] {k}: {res['status']} {res.get('max_r', '')}")
-    print(f"[track] {made} new, {updated} updated")
+    if rows:
+        out = requests.post(url, json={"type": "track", "rows": rows}, headers={"x-scanner-key": key}, timeout=120)
+        print(f"[track] Omentis: {out.status_code} {out.text[:200]}")
 
 
 if __name__ == "__main__":
