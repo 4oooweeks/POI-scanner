@@ -608,6 +608,21 @@ def hp_rank(zones, df: pd.DataFrame | None = None) -> tuple:
     return max(key(z) for z in zones)
 
 
+def tier(z) -> int:
+    """Dec 30 (Otto): cleanest first. Backtests: pro trend + sweep + chain won 80% (+1.76R).
+    3 = pro trend + sweep + chain, 2 = pro trend + sweep or chain, 1 = the rest, 0 = still too large."""
+    if z.large:
+        return 0
+    if z.trend == "pro" and z.sweep and z.chain:
+        return 3
+    if z.trend == "pro" and (z.sweep or z.chain):
+        return 2
+    return 1
+
+
+TIER_TAG = {3: "A+ ", 2: "A ", 1: "", 0: ""}
+
+
 PER_SIDE = 2   # Otto, Dec 10: up to 2 supply zones above and 2 demand zones below
 
 
@@ -879,7 +894,10 @@ def main() -> None:
                 for s, zs in by_pair.items():   # Dec 26: once it has learned from Otto's calls, his likely takes go first
                     info = scored(zinfo(s, zs, frames[s]), group)
                     best = max([z["fit"] for z in info if z["fit"] is not None] or [0.0])
-                    bot["items"].append(((best,) + hp_rank(zs, frames[s]), s.replace("_", ""), chart(frames[s], zs, s, Path(f"/tmp/brief_{s}.png")), info))
+                    t = max(tier(z) for z in zs)   # Dec 30 (Otto): cleanest zones first, then the model's likely takes
+                    for x, z in zip(info, zs):
+                        x["tier"] = tier(z)
+                    bot["items"].append(((t, best) + hp_rank(zs, frames[s]), TIER_TAG[t] + s.replace("_", ""), chart(frames[s], zs, s, Path(f"/tmp/brief_{s}.png")), info))
                 for s, z, k in picks:   # already shown today: don't send them again as alerts
                     state[alert_key(s, z, k)] = datetime.now(timezone.utc).isoformat(timespec="minutes")
             except Exception as e:  # a failed briefing must not stop the alerts
