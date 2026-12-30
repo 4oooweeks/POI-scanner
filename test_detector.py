@@ -539,3 +539,17 @@ def test_one_zone_per_leg_extreme():
             for b in zs[i + 1:]:
                 same = a.direction == b.direction and a.extreme_idx == b.extreme_idx
                 assert not (same and min(a.top, b.top) > max(a.bottom, b.bottom)), f"{f}: duplicate zone {a.idx}/{b.idx}"
+
+
+def test_track_follows_a_called_zone():
+    """Dec 30: zones Otto calls are followed like a trade: entry at the near edge, stop at the far edge."""
+    import track
+    idx = pd.date_range("2026-12-28", periods=40, freq="4h", tz="America/New_York")
+    df = pd.DataFrame({"open": 1.0, "high": 1.001, "low": 0.999, "close": 1.0}, index=idx)
+    r = {"dir": "bearish", "lo": 1.004, "hi": 1.006, "sent": "2026-12-28T05:00:00Z"}
+    assert track.follow(df, r)["status"] == "Waiting"
+    df.iloc[5, df.columns.get_loc("high")] = 1.0045
+    df.iloc[8, df.columns.get_loc("low")] = 0.998
+    df.iloc[12, df.columns.get_loc("high")] = 1.0065
+    out = track.follow(df, r)
+    assert out["status"] == "Stopped" and out["max_r"] == 3.0 and isinstance(out["max_r"], float)
