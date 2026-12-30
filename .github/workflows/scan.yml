@@ -64,17 +64,7 @@ jobs:
           python scanner.py --kind daily --dry-run --only indices
         env:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
-      - name: FXCM prices (same feed as Otto's charts; skipped until the FXCM secrets are set)
-        continue-on-error: true
-        run: |
-          if [ -n "$FXCM_USER" ]; then
-            docker run --rm -e FXCM_USER -e FXCM_PASS -e FXCM_CONN -v "$PWD":/w -w /w python:3.7-slim \
-              sh -c "pip install -q forexconnect numpy pandas python-dateutil pytz && python fxcm_fetch.py"
-          else echo "no FXCM secrets yet"; fi
-        env:
-          FXCM_USER: ${{ secrets.FXCM_USER }}
-          FXCM_PASS: ${{ secrets.FXCM_PASS }}
-          FXCM_CONN: ${{ secrets.FXCM_CONN }}
+      # Dec 30: FXCM step removed: FXCM's ForexConnect servers refuse Otto's (new-platform) demo login. fxcm_fetch.py kept.
       - if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe' && github.event.inputs.kind != 'diagnose' && github.event.inputs.kind != 'track'
         run: python scanner.py --kind ${{ github.event.inputs.kind || 'auto' }} ${{ github.event.inputs.group && format('--only {0}', github.event.inputs.group) || '' }}
         env:
