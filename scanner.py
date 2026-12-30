@@ -91,6 +91,32 @@ def to_4h(h1: pd.DataFrame, now: pd.Timestamp | None = None, calendar: str = "ny
     return out.tail(CANDLES)
 
 
+COINBASE = {"BTC_USD", "ETH_USD", "XRP_USD", "SOL_USD", "DOGE_USD", "ADA_USD", "LINK_USD", "AVAX_USD"}   # BNB, TRX: not on Coinbase
+
+
+def fetch_coinbase(symbol: str, hours: int = 2100) -> pd.DataFrame:
+    """Dec 30 (Otto): crypto from Coinbase, the feed his crypto charts use. Free public API, no key.
+    1H candles (max 300 per request), turned into UTC-aligned 4H candles like TradingView."""
+    import time as _t
+    end = pd.Timestamp.now(tz="UTC").floor("h")
+    rows = []
+    while hours > 0:
+        n = min(300, hours)
+        start = end - pd.Timedelta(hours=n)
+        r = requests.get(f"https://api.exchange.coinbase.com/products/{symbol.replace('_', '-')}/candles",
+                         params={"granularity": 3600, "start": start.isoformat(), "end": end.isoformat()},
+                         headers={"User-Agent": "poi-scanner"}, timeout=30)
+        r.raise_for_status()
+        rows += r.json()   # [time, low, high, open, close, volume], newest first
+        end, hours = start, hours - n
+        _t.sleep(0.2)
+    if not rows:
+        raise RuntimeError(f"Coinbase: no candles for {symbol}")
+    df = pd.DataFrame(rows, columns=["time", "low", "high", "open", "close", "volume"]).drop_duplicates("time")
+    df.index = pd.to_datetime(df.pop("time"), unit="s", utc=True)
+    return to_4h(df[["open", "high", "low", "close"]].astype(float).sort_index(), calendar="utc")
+
+
 def fetch_twelvedata(symbol: str, key: str, calendar: str = "ny") -> pd.DataFrame:
     """1H candles from Twelve Data, turned into New York-aligned 4H candles."""
     r = requests.get(TD_URL, params={
@@ -673,6 +699,11 @@ def fetch_market(symbol: str, group: str, calendar: str, td_key: str | None) -> 
             return fetch_yahoo(symbol)
     if symbol in YAHOO:
         return fetch_yahoo(symbol)
+    if group == "crypto" and symbol in COINBASE:
+        try:
+            return fetch_coinbase(symbol)
+        except Exception as e:
+            print(f"[crypto] {symbol}: Coinbase failed ({e}), using Twelve Data")
     return fetch_twelvedata(symbol, td_key, calendar)
 
 
@@ -803,7 +834,7 @@ def main() -> None:
 
         markets = []
         for s in symbols:
-            uses_td = not ((os.environ.get("OANDA_TOKEN") and group in ("fx", "indices", "side")) or (os.environ.get("FXCM_TOKEN") and group in ("fx", "side"))) and s not in YAHOO and s not in DUKA
+            uses_td = not ((os.environ.get("OANDA_TOKEN") and group in ("fx", "indices", "side")) or (os.environ.get("FXCM_TOKEN") and group in ("fx", "side"))) and s not in YAHOO and s not in DUKA and not (group == "crypto" and s in COINBASE)
             if td_key and calls and uses_td:
                 time.sleep(8)  # free plan: 8 requests a minute
             calls += 1
