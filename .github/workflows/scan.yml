@@ -12,7 +12,7 @@ on:
         description: "closest = zones nearest price now, daily = full briefing, 4h = new alerts only"
         default: closest
         type: choice
-        options: [closest, daily, 4h, review, probe, diagnose]
+        options: [closest, daily, 4h, review, probe, diagnose, track]
       group:
         description: "only this group (fx, indices, crypto, side); empty = all"
         default: ""
@@ -64,7 +64,7 @@ jobs:
           python scanner.py --kind daily --dry-run --only indices
         env:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
-      - if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe' && github.event.inputs.kind != 'diagnose'
+      - if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe' && github.event.inputs.kind != 'diagnose' && github.event.inputs.kind != 'track'
         run: python scanner.py --kind ${{ github.event.inputs.kind || 'auto' }} ${{ github.event.inputs.group && format('--only {0}', github.event.inputs.group) || '' }}
         env:
           TWELVEDATA_KEY: ${{ secrets.TWELVEDATA_KEY }}
@@ -88,7 +88,7 @@ jobs:
           EDGELAB_URL: ${{ secrets.EDGELAB_URL }}
           EDGELAB_KEY: ${{ secrets.EDGELAB_KEY }}
       - name: Save alert memory
-        if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe' && github.event.inputs.kind != 'diagnose'
+        if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe' && github.event.inputs.kind != 'diagnose' && github.event.inputs.kind != 'track'
         run: |
           git config user.name "poi-scanner"
           git config user.email "poi-scanner@users.noreply.github.com"
