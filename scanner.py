@@ -636,6 +636,16 @@ OANDA_NAMES = {"GER40": "DE30_EUR", "US500": "SPX500_USD", "US100": "NAS100_USD"
 
 
 def fetch_market(symbol: str, group: str, calendar: str, td_key: str | None) -> pd.DataFrame:
+    # Dec 30: FXCM candles fetched by fxcm_fetch.py (ForexConnect, Otto's demo login), same feed as his charts
+    fdir = Path(os.environ.get("FXCM_DIR", "fxcm"))
+    if group in ("fx", "side") and (fdir / f"{symbol}.csv").exists():
+        try:
+            df = pd.read_csv(fdir / f"{symbol}.csv")
+            df.index = pd.to_datetime(df.pop("time"), utc=True)
+            if len(df) > 200:
+                return to_4h(df.astype(float).sort_index())
+        except Exception as e:
+            print(f"[{group}] {symbol}: FXCM file unreadable ({e}), using backup feed")
     fxcm = os.environ.get("FXCM_TOKEN")
     if fxcm and group in ("fx", "side"):
         try:
