@@ -20,6 +20,7 @@ Runs after each scan (scan.yml). Needs the Omentis secrets: it reads your calls 
 from __future__ import annotations
 
 import os
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -146,6 +147,8 @@ def main() -> None:
             print(f"[track] {r.get('pair')}: not in markets.txt, skipped")
             continue
         if sym[0] not in frames:
+            if frames:
+                time.sleep(8)   # Twelve Data free plan: 8 requests a minute
             try:
                 frames[sym[0]] = scanner.fetch_market(sym[0], sym[1], "utc" if sym[1] == "crypto" else "ny", td)
             except Exception as e:
