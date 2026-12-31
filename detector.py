@@ -546,8 +546,8 @@ def detect(df: pd.DataFrame) -> list[Zone]:
     extend_to_extreme(df, zones, swings)
     extend_to_internal(df, zones, liq)
     refine_large(df, zones)
-    zones = dedupe_same_leg(zones)
-    zones = drop_small(df, zones)
+    zones = drop_small(df, zones)          # Dec 31 (USDCAD Nov 5): drop minor zones BEFORE deduping, so a minor
+    zones = dedupe_same_leg(zones)         # first zone can't knock out the real one of the same leg
     mark_invalidation(df, zones)
     mark_mitigation(df, zones)
     mark_used(df, zones)
