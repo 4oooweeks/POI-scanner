@@ -761,6 +761,7 @@ def scored(zs: list[dict], group: str) -> list[dict]:
     for z in zs:
         z["group"] = group
         z["fit"] = None if MODEL.prob(z) is None else round(MODEL.prob(z), 3)
+        z["rank"] = None if MODEL.rank(z) is None else round(MODEL.rank(z), 3)   # learned from your watchlist order
     return zs
 
 

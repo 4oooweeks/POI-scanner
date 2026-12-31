@@ -72,9 +72,61 @@ def predict(w: np.ndarray, X: np.ndarray) -> np.ndarray:
     return 1 / (1 + np.exp(-A @ w))
 
 
+MIN_ORDERS = 5     # days you reordered the watchlist before your order ranks anything
+
+
+def pairs_of(orders: list[dict]) -> list[tuple[list[float], list[float], str]]:
+    """Dec 31 (Otto: rearrange the watchlist so the scanner learns): every reorder says "this pair above that one".
+    One ranking per day (the latest); each pair of rows becomes one preference."""
+    out = []
+    for o in orders:
+        rows = [r for r in o.get("order") or [] if isinstance(r, dict)]
+        for i in range(len(rows)):
+            for j in range(i + 1, len(rows)):
+                out.append((features(rows[i]), features(rows[j]), str(o.get("day") or "")))
+    return out
+
+
+class Ranker:
+    """Learns your watchlist order: logistic regression on feature differences (higher row minus lower row)."""
+    def __init__(self, orders: list[dict]):
+        P = pairs_of(orders)
+        self.days = len({d for *_, d in P}) if P else 0
+        self.pairs = len(P)
+        self.active = self.days >= MIN_ORDERS
+        self.w = None
+        self.agree = None
+        if self.active:
+            D = np.array([np.subtract(a, b) for a, b, _ in P])
+            X, y = np.vstack([D, -D]), np.r_[np.ones(len(D)), np.zeros(len(D))]
+            self.w = fit(X, y)
+            # honest agreement: leave one day out, how many of that day's "A above B" calls it gets right
+            days = [d for *_, d in P]; hits = tot = 0
+            for day in set(days):
+                m = np.array([x != day for x in days])
+                if m.all() or not m.any():
+                    continue
+                wi = fit(np.vstack([D[m], -D[m]]), np.r_[np.ones(m.sum()), np.zeros(m.sum())], steps=60)
+                hits += int((predict(wi, D[~m]) >= 0.5).sum()); tot += int((~m).sum())
+            self.agree = hits / tot if tot else None
+
+    def score(self, z: dict) -> float | None:
+        if not self.active:
+            return None
+        return float(np.dot(self.w[:-1], features(z)))
+
+    def summary(self) -> dict:
+        out = {"days": self.days, "pairs": self.pairs, "active": self.active, "need": MIN_ORDERS,
+               "agree": None if self.agree is None else round(self.agree, 3), "weights": []}
+        if self.active:
+            out["weights"] = sorted(([f, round(float(v), 2)] for f, v in zip(FEATURES, self.w[:-1])), key=lambda t: -abs(t[1]))[:6]
+        return out
+
+
 class Model:
-    def __init__(self, reviews: list[dict]):
+    def __init__(self, reviews: list[dict], orders: list[dict] | None = None):
         self.reviews = reviews
+        self.ranker = Ranker(orders or [])
         calls = [r for r in reviews if not r.get("missed") and r.get("review") in ("Take", "Skip")]
         self.missed = [r for r in reviews if r.get("missed")]
         self.n = len(calls)
@@ -102,6 +154,9 @@ class Model:
                     reasons[x] = reasons.get(x, 0) + 1
         self.skip_reasons = sorted(reasons.items(), key=lambda t: -t[1])[:5]
 
+    def rank(self, z: dict) -> float | None:
+        return self.ranker.score(z)
+
     def prob(self, z: dict) -> float | None:
         if not self.active:
             return None
@@ -116,7 +171,7 @@ class Model:
         out = {"n": self.n, "takes": self.takes, "skips": self.skips, "missed": len(self.missed),
                "active": self.active, "quiet": self.quiet, "need": MIN_CALLS, "needEach": MIN_EACH,
                "quietAt": QUIET_CALLS, "agree": None if self.agree is None else round(self.agree, 3),
-               "skipReasons": self.skip_reasons, "weights": []}
+               "skipReasons": self.skip_reasons, "weights": [], "order": self.ranker.summary()}
         if self.active:
             out["weights"] = sorted(([f, round(float(v), 2)] for f, v in zip(FEATURES, self.w[:-1])), key=lambda t: -abs(t[1]))[:8]
         return out
@@ -130,7 +185,8 @@ def load() -> Model:
     try:
         r = requests.get(url, headers={"x-scanner-key": key}, timeout=60)
         r.raise_for_status()
-        return Model(r.json().get("reviews") or [])
+        j = r.json()
+        return Model(j.get("reviews") or [], j.get("orders") or [])
     except Exception as e:  # learning must never stop the scanner
         print(f"[learn] reviews not loaded: {e}")
         return Model([])
