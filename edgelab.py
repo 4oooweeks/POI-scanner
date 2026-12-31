@@ -74,6 +74,7 @@ def zone_dict(symbol: str, z, dist: float) -> dict:
                                   ("extreme", z.extreme), ("lq", z.lq)) if on]
     return {"symbol": symbol, "dir": z.direction, "lo": float(z.bottom), "hi": float(z.top),
             "t": z.time.isoformat() if hasattr(z.time, "isoformat") else str(z.time),
+            "from": _from(symbol, z),
             "kind": (z.trend or "") + (" trend" if z.trend else ""), "tags": tags,
             "dist": round(float(dist), 2), "grade": d.grade(z), **(_plan(symbol, z))}
 
@@ -83,6 +84,17 @@ _DF = {}   # symbol -> candles of the current scan, so zone_dict can price a tra
 
 def remember(symbol: str, df) -> None:
     _DF[symbol] = df
+
+
+def _from(symbol: str, z):
+    """Dec 31 (Otto, AUDCAD: "should be marked back a little"): the box starts at the candle that made the zone's
+    extreme (the swing high/low) when that candle is earlier than C1, like his TradingView boxes."""
+    df = _DF.get(symbol)
+    i = min(z.idx, z.extreme_idx) if z.extreme_idx is not None else z.idx
+    if df is None or not (0 <= i < len(df)):
+        return None
+    t = df.index[i]
+    return t.isoformat() if hasattr(t, "isoformat") else str(t)
 
 
 def _plan(symbol: str, z) -> dict:
