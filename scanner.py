@@ -823,7 +823,8 @@ def main() -> None:
             close_key, kind = day, "daily"
             print(f"[{group}] midnight NY batch for {day}")
         side = group in SIDE_GROUPS
-        token = os.environ.get(secret) or (os.environ.get(SIDE_FALLBACK) if side else None)
+        # Dec 31 (Otto): "I no longer want to use Telegram". Everything goes to Omentis; Telegram stays off.
+        token = None
         to_edgelab = edgelab.enabled() and not a.dry_run
         if not token and not a.dry_run and not to_edgelab:
             print(f"[{group}] no {secret} secret and no Edge Lab secrets yet: skipped")
@@ -856,6 +857,7 @@ def main() -> None:
             calls += 1
             try:
                 df = fetch_market(s, group, calendar, td_key)
+                edgelab.remember(s, df)
                 markets.append((s, df))
                 print(f"[{group}] {s}: {len(df)} candles, last {df.index[-1]}, close {df['close'].iloc[-1]}")
             except Exception as e:  # one bad market must not stop the others

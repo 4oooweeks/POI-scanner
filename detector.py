@@ -593,3 +593,44 @@ def alerts(df: pd.DataFrame, zones: list[Zone] | None = None) -> list[tuple[Zone
             if dist <= PROXIMITY_CANDLES * rng:   # negative = already inside
                 out.append((z, kind, max(dist, 0.0) / rng))
     return out
+
+
+# ---------- trade plan (Dec 31, Otto: Omentis suggests TP and SL for every zone) ----------
+MIN_RR = 1.5          # demo rules: skip a target closer than 1.5R
+SL_BUFFER = 0.05      # stop sits this x avg 4H range beyond the far edge
+
+
+def trade_plan(df: pd.DataFrame, z: Zone) -> dict:
+    """Entry at the near edge, stop just beyond the far edge, target at the nearest untaken 4H liquidity
+    (fractal high for longs, fractal low for shorts) at least MIN_RR away. tp None = no clean target."""
+    h, l = df["high"].to_numpy(), df["low"].to_numpy()
+    buf = SL_BUFFER * avg_range(df)
+    bull = z.direction == "bullish"
+    entry = z.top if bull else z.bottom
+    sl = (z.bottom - buf) if bull else (z.top + buf)
+    risk = abs(entry - sl)
+    tp, rr = None, None
+    if risk > 0:
+        cands = []
+        for k, side, p in liquidity_levels(df):
+            if side != ("high" if bull else "low") or k <= z.idx:
+                continue
+            after_h, after_l = h[k + 1:], l[k + 1:]
+            untaken = (after_h.max() < p) if bull and len(after_h) else (after_l.min() > p) if len(after_l) else True
+            r = ((p - entry) if bull else (entry - p)) / risk
+            if untaken and r >= MIN_RR:
+                cands.append((r, p))
+        if cands:
+            rr, tp = min(cands)
+    return {"entry": float(entry), "sl": float(sl), "tp": None if tp is None else float(tp),
+            "rr": None if rr is None else round(float(rr), 2)}
+
+
+def grade(z: Zone) -> str:
+    """Dec 31: the buckets from Otto's backtests. A+ = pro trend + sweep + chain, A = pro trend + chain,
+    B = pro trend, C = counter trend or still too large."""
+    if z.large or z.trend != "pro":
+        return "C"
+    if z.chain and z.sweep:
+        return "A+"
+    return "A" if z.chain else "B"

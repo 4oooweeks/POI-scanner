@@ -17,6 +17,8 @@ from pathlib import Path
 
 import requests
 
+import detector as d
+
 
 def enabled() -> bool:
     return bool(os.environ.get("EDGELAB_URL") and os.environ.get("EDGELAB_KEY"))
@@ -73,7 +75,24 @@ def zone_dict(symbol: str, z, dist: float) -> dict:
     return {"symbol": symbol, "dir": z.direction, "lo": float(z.bottom), "hi": float(z.top),
             "t": z.time.isoformat() if hasattr(z.time, "isoformat") else str(z.time),
             "kind": (z.trend or "") + (" trend" if z.trend else ""), "tags": tags,
-            "dist": round(float(dist), 2)}
+            "dist": round(float(dist), 2), "grade": d.grade(z), **(_plan(symbol, z))}
+
+
+_DF = {}   # symbol -> candles of the current scan, so zone_dict can price a trade plan
+
+
+def remember(symbol: str, df) -> None:
+    _DF[symbol] = df
+
+
+def _plan(symbol: str, z) -> dict:
+    df = _DF.get(symbol)
+    if df is None:
+        return {}
+    try:
+        return d.trade_plan(df, z)
+    except Exception:
+        return {}
 
 
 def snapshot(group: str, rows: list[tuple[str, object, float]]) -> bool:
