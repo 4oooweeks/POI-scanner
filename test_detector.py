@@ -588,4 +588,4 @@ def test_pullback_chain_shows_only_newer_zone():
     ]
     zones = [z for z in d.detect(make(rows)) if z.direction == "bullish"]
     assert [z.idx for z in zones] == [4]
-    assert zones[0].chain and zones[0].bottom == 1.1001
+    assert zones[0].chain and zones[0].bottom == 1.1004   # C2 wick low

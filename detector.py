@@ -123,10 +123,16 @@ def add_edges(df: pd.DataFrame, zones: list[Zone], liq) -> None:
     rng = (df["high"] - df["low"]).rolling(ATR_PERIOD, min_periods=1).mean().to_numpy()
     for z in zones:
         g = min(z.end_idx + 1, len(df) - 1)          # the candle that opens the gap
+        # Dec 31 (Otto, USDCAD Dec 9 + Dec 29): demand = C1 high down to the gap candle's (C2) wick low;
+        # supply = C1 low up to C2's wick high. C1's own far wick is not part of it.
         if z.direction == "bearish":
-            z.top = max(z.top, h[z.idx:g + 1].max())
+            t = h[z.idx + 1:g + 1].max() if g > z.idx else z.top
+            if t > z.bottom:
+                z.top = t
         else:
-            z.bottom = min(z.bottom, l[z.idx:g + 1].min())
+            b = l[z.idx + 1:g + 1].min() if g > z.idx else z.bottom
+            if b < z.top:
+                z.bottom = b
         z.range_top, z.range_bottom = z.top, z.bottom
         want = "low" if z.direction == "bearish" else "high"
         cands = [k for (k, s, _) in liq if s == want and z.idx - RANGE_LOOKBACK <= k < z.idx]
@@ -166,7 +172,7 @@ def extend_to_extreme(df: pd.DataFrame, zones: list[Zone], swings) -> None:
             z.range_bottom = min(z.range_bottom, z.bottom)
 
 
-INTERNAL_TOL = 2   # Dec 11 (Otto's XAUUSD 4H boxes): zones at a pullback (internal) high/low reach up to it too
+INTERNAL_TOL = 0   # Dec 11 (XAUUSD) was 2. Dec 31 (Otto, USDCAD Dec 29): the zone does NOT reach back to a pullback low before C1
 
 
 def extend_to_internal(df: pd.DataFrame, zones: list[Zone], liq) -> None:
