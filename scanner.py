@@ -364,16 +364,20 @@ def caption(symbol: str, z: d.Zone, kind: str, dist: float, last: float) -> str:
 # Otto's TradingView colours (Dec 8): white background, navy bearish bodies, white bullish bodies
 # with navy outline and wicks, light grey zone boxes.
 NAVY = "#001964"   # Dec 26 (Otto): bearish candles #001964 (was #0c3299)
-WICK, EDGE = "#b8b8b8", "#000000"
+WICK, EDGE = "#000000", "#000000"   # Dec 31 (Otto): black wicks and outlines, like his TradingView
 GRID, AXIS_TXT, FRAME = "#f0f3fa", "#787b86", "#e0e3eb"   # TradingView light theme
 STYLE = mpf.make_mpf_style(
     base_mpf_style="default",
-    marketcolors=mpf.make_marketcolors(up="#ffffff", down=NAVY, edge={"up": EDGE, "down": NAVY}, wick=WICK, ohlc=NAVY),
-    facecolor="#ffffff", figcolor="#ffffff", edgecolor=FRAME, gridstyle="-", gridcolor=GRID, y_on_right=True,
+    marketcolors=mpf.make_marketcolors(up="#ffffff", down=NAVY, edge={"up": EDGE, "down": EDGE}, wick=WICK, ohlc=NAVY),
+    facecolor="#ffffff", figcolor="#ffffff", edgecolor=FRAME, gridstyle="", y_on_right=True,
     rc={"axes.labelcolor": AXIS_TXT, "xtick.color": AXIS_TXT, "ytick.color": AXIS_TXT, "axes.edgecolor": FRAME,
         "text.color": "#131722", "font.size": 10, "font.family": "DejaVu Sans", "axes.linewidth": 0.8},
 )
 ZONE_GREY = "#9ea3ad"
+# Dec 31 (Otto: "the charts still look really bad"): the same colours as his TradingView indicator
+DEMAND, SUPPLY = "#089981", "#f23645"
+DEMAND_LINE, SUPPLY_LINE = "#089981", "#f23645"
+GRADE_TXT = {"A+": "pro trend · sweep · chain", "A": "pro trend · chain", "B": "pro trend", "C": "counter trend"}
 
 
 PRO_FILL, PRO_EDGE = "#dcf2e2", "#6cc28a"   # Dec 11 (Otto): pro-trend zones green, counter-trend grey
@@ -408,11 +412,8 @@ def tv_dress(ax, view: pd.DataFrame, symbol: str, right: int) -> None:
     name = symbol.replace("_", "")
     lo, hi = ax.get_ylim()
     ax.set_ylim(lo, hi + (hi - lo) * 0.13)   # headroom so the header never sits on the candles
-    ax.text(0.006, 0.985, f"{name} · 4h", transform=ax.transAxes, ha="left", va="top",
-                   fontsize=12, fontweight="bold", color="#131722", zorder=6)
-    ohlc = f"O {f(last['open'])}   H {f(last['high'])}   L {f(last['low'])}   C {f(last['close'])}   " \
-           f"{'+' if ch >= 0 else '−'}{f(abs(ch))} ({ch / float(prev['close']) * 100:+.2f}%)"
-    ax.text(0.006, 0.935, ohlc, transform=ax.transAxes, ha="left", va="top", fontsize=9.5, color=col, zorder=6)
+    ax.text(0.006, 0.985, f"{name} · 4H", transform=ax.transAxes, ha="left", va="top",
+                   fontsize=13, fontweight="bold", color="#131722", zorder=6)
     c = float(last["close"])
     ax.axhline(c, color="#131722", lw=0.8, ls=(0, (1, 2)), zorder=2)   # Dec 26 (Otto): black, not red/green
     ax.annotate(f(c), xy=(1, c), xycoords=("axes fraction", "data"), xytext=(4, 0), textcoords="offset points",
@@ -430,11 +431,11 @@ def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
     zones = [zones] if isinstance(zones, d.Zone) else list(zones)
     first = min([z.idx for z in zones] + [z.chain_from.idx for z in zones if z.chain_from is not None]
                 + [z.sweep_idx for z in zones if z.sweep])
-    view = df.iloc[max(0, min(first - 10, len(df) - 120)):].tail(220)
+    view = df.iloc[max(0, min(first - 8, len(df) - 90)):].tail(140)   # Dec 31: fewer, wider candles
     off = len(df) - len(view)                 # df position -> chart x
     x = lambda i: max(i - off, 0)
     right = len(view) + max(8, len(view) // 6)  # empty space on the right, like TradingView
-    fig, axes = mpf.plot(view, type="candle", style=STYLE, figsize=(13, 6.5), ylabel="", returnfig=True,
+    fig, axes = mpf.plot(view, type="candle", style=STYLE, figsize=(12, 7), ylabel="", returnfig=True,
                          xlim=(-1, right), datetime_format="%d %b", xrotation=0, tight_layout=True,
                          scale_padding={"left": 0.25, "right": 0.9, "top": 0.6, "bottom": 0.5})
     ax = axes[0]
@@ -446,32 +447,59 @@ def chart(df: pd.DataFrame, zones, symbol: str, out: Path) -> Path:
     tv_dress(ax, view, symbol, right)
     span = view["high"].max() - view["low"].min()
 
-    def box(i0, i1, lo, hi, alpha=1.0, label=None, pro=False, z=0):
-        ax.add_patch(Rectangle((x(i0) - 0.5, lo), x(i1) - x(i0) + 0.5, hi - lo,
-                               facecolor=PRO_FILL if pro else BOX_FILL,
-                               edgecolor=PRO_EDGE if pro else BOX_EDGE, lw=0.7, alpha=alpha, zorder=z))
+    def box(i0, i1, lo, hi, col, alpha=1.0, label=None, z=0):
+        ax.add_patch(Rectangle((x(i0) - 0.5, lo), x(i1) - x(i0) + 0.5, hi - lo, facecolor=col, edgecolor=col,
+                               lw=0.9, alpha=alpha, zorder=z))
+        ax.add_patch(Rectangle((x(i0) - 0.5, lo), x(i1) - x(i0) + 0.5, hi - lo, facecolor="none", edgecolor=col,
+                               lw=0.9, alpha=min(1, alpha * 6), zorder=z))
         if label:
-            ax.text(x(i1) - 1, (lo + hi) / 2, label, ha="right", va="center", fontsize=10,
-                    style="italic", fontweight="bold", color=LABEL_GREY, zorder=3)
+            ax.text(x(i1) - 1, (lo + hi) / 2, label, ha="right", va="center", fontsize=10, fontweight="bold",
+                    color=col, alpha=0.9, zorder=3)
 
     def liq(i0, i1, price, below):
         ax.plot([x(i0), x(i1)], [price, price], color=LINE_GREY, lw=0.8, zorder=2)
         ax.text((x(i0) + x(i1)) / 2, price + (-1 if below else 1) * span * 0.012, "x", color=X_RED,
                 ha="center", va="top" if below else "bottom", fontsize=9, style="italic", zorder=3)
 
+    dp = decimals(symbol, float(view["close"].iloc[-1]))
+    def tag(price, text, col):   # a price tag on the right scale, like TradingView
+        ax.annotate(text, xy=(1, price), xycoords=("axes fraction", "data"), xytext=(4, 0), textcoords="offset points",
+                    ha="left", va="center", fontsize=8.5, color="#ffffff", fontweight="bold", annotation_clip=False,
+                    bbox={"boxstyle": "square,pad=0.3", "fc": col, "ec": col}, zorder=8)
+
+    end = len(df) + max(6, len(view) // 8)
     zones = sorted(zones, key=lambda q: q.idx)   # Dec 11 (Otto): newest zone drawn on top, never hidden by an older one
+    best = max(zones, key=lambda q: ({"A+": 4, "A": 3, "B": 2, "C": 1}[d.grade(q)], q.idx))
     for rank, z in enumerate(zones):
         bear = z.direction == "bearish"
+        col = DEMAND if not bear else SUPPLY
         if z.chain_from is not None:
             o = z.chain_from
-            box(o.idx, max(z.chain_touch, o.idx + 1), o.bottom, o.top, alpha=0.8)
+            box(o.idx, max(z.chain_touch, o.idx + 1), o.bottom, o.top, "#9ea3ad", alpha=0.12)
         if z.sweep and z.sweep_at >= 0:
             liq(z.sweep_idx, z.sweep_at, z.sweep_price, below=not bear)
         if z.lq and z.lq_idx >= 0:
             liq(z.lq_idx, min(len(df) - 1, z.lq_idx + 12), z.lq_price, below=not bear)
-        box(min(z.idx, z.extreme_idx if z.extreme_idx is not None else z.idx), len(df) + max(6, len(view) // 8), z.bottom, z.top, label="4H",
-            pro=z.trend == "pro", z=0.1 + rank * 0.01)
-    fig.savefig(out, dpi=130, bbox_inches="tight", facecolor="#ffffff", pad_inches=0.15)
+        box(min(z.idx, z.extreme_idx if z.extreme_idx is not None else z.idx), end, z.bottom, z.top, col,
+            alpha=0.10 if z is best else 0.07, label="4H", z=0.1 + rank * 0.01)
+    # Dec 31 (Otto: Omentis suggests TP and SL): the best zone's plan, solid lines from the zone to the right edge
+    try:
+        p = d.trade_plan(df, best)
+        a0 = x(best.idx)
+        for price, col, txt, w in ((p["sl"], SUPPLY_LINE, "SL", 1.4), (p["tp"], DEMAND_LINE, "TP", 1.4), (p["entry"], "#131722", "Entry", 0.9)):
+            if price is None:
+                continue
+            ax.plot([a0, x(end)], [price, price], color=col, lw=w, zorder=4)
+            tag(price, f"{txt} {price:,.{dp}f}", col)
+        if p["tp"] is not None and p["rr"] is not None:
+            ax.text(x(end) - 1, p["tp"], f"{p['rr']:.1f}R", ha="right", va="bottom" if best.direction == "bullish" else "top",
+                    fontsize=9.5, fontweight="bold", color=DEMAND_LINE, zorder=5)
+        g = d.grade(best)
+        ax.text(0.006, 0.93, f"{g}  {'Long' if best.direction == 'bullish' else 'Short'}  ·  {GRADE_TXT[g]}", transform=ax.transAxes,
+                ha="left", va="top", fontsize=10, fontweight="bold", color=DEMAND_LINE if g in ("A+", "A") else "#787b86", zorder=6)
+    except Exception as e:
+        print(f"[chart] {symbol}: no trade plan ({e})")
+    fig.savefig(out, dpi=150, bbox_inches="tight", facecolor="#ffffff", pad_inches=0.15)
     import matplotlib.pyplot as plt
     plt.close(fig)
     return out
