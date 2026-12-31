@@ -768,11 +768,13 @@ def scored(zs: list[dict], group: str) -> list[dict]:
 def zinfo(symbol: str, zones, df: pd.DataFrame) -> list[dict]:
     """Zone details for Omentis (direction, trend, confluences, refined/large), so the review screen can show them."""
     last, rng = float(df["close"].iloc[-1]), d.avg_range(df)
+    stack = d.trend_stack(df)   # Dec 31: weekly, daily and 4H trend, for sorting by how clear the trend is
     out = []
     for z in zones:
         dist = max((z.bottom - last) if z.direction == "bearish" else (last - z.top), 0.0) / rng
         x = edgelab.zone_dict(symbol, z, dist)
         x.update(refined=bool(z.refined), large=bool(z.large), height=round((z.top - z.bottom) / rng, 2))
+        x.update(trend=d.trend_score(stack, z.direction), tf={k: stack[k] for k in ("w", "d", "h4")}, streak=stack["streak"])
         out.append(x)
     return out
 

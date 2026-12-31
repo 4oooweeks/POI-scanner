@@ -27,7 +27,7 @@ QUIET_BELOW = 0.15  # take probability under which a zone counts as low odds
 L2 = 1.0
 
 FEATURES = ["pro trend", "sweep", "chain", "LQ in front", "BOS", "extreme", "refined", "still large",
-            "zone height", "distance", "main watchlist", "side FX", "crypto"]
+            "zone height", "distance", "trend score", "main watchlist", "side FX", "crypto"]
 
 
 def features(z: dict) -> list[float]:
@@ -44,6 +44,7 @@ def features(z: dict) -> list[float]:
         1.0 if z.get("large") else 0.0,
         min(float(z.get("height") or 1.0), 4.0) / 2.0,
         min(float(z.get("dist") or 0.0), 10.0) / 5.0,
+        float(z.get("trend") or 0) / 4.0,
         1.0 if ("fx" in g.split(",") or "indices" in g.split(",")) else 0.0,
         1.0 if "side" in g.split(",") else 0.0,
         1.0 if "crypto" in g.split(",") else 0.0,

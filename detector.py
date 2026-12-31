@@ -511,6 +511,38 @@ def daily_trend(df: pd.DataFrame) -> str | None:
     return ev[-1][1] if ev else None
 
 
+def _trend_of(bars: pd.DataFrame) -> tuple[str | None, int]:
+    """Last internal-structure trend on these bars, and how many breaks in a row went that way."""
+    ev = internal_structure(bars) if len(bars) >= 5 else []
+    if not ev:
+        return None, 0
+    t, n = ev[-1][1], 0
+    for e in reversed(ev):
+        if e[1] != t:
+            break
+        n += 1
+    return t, n
+
+
+def trend_stack(df: pd.DataFrame) -> dict:
+    """Dec 31 (Otto: "factor in overall trend", USDCAD longs: "trend is so freaking clear"): weekly, daily and
+    4H internal structure, plus how many daily breaks in a row went the same way."""
+    o = df[["open", "high", "low", "close"]].astype(float)
+    day = to_daily(o)
+    wk = day.resample("W-FRI").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
+    w, _ = _trend_of(wk)
+    dd, streak = _trend_of(day)
+    h4, _ = _trend_of(o)
+    return {"w": w, "d": dd, "h4": h4, "streak": streak}
+
+
+def trend_score(stack: dict, direction: str) -> int:
+    """0-4: one point for each of weekly, daily and 4H pointing the zone's way, one more for a clean daily
+    trend (2+ breaks in a row the zone's way)."""
+    s = sum(stack.get(k) == direction for k in ("w", "d", "h4"))
+    return s + int(stack.get("d") == direction and stack.get("streak", 0) >= 2)
+
+
 USED_AWAY = 3.0   # the move away before the touch must be at least this x avg 4H range
 
 
