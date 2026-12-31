@@ -238,11 +238,13 @@ MITIGATION_DEPTH = 0.0   # Dec 30 PM (Otto, ETH chart): "if it's been mitigated 
 
 
 def mark_mitigation(df: pd.DataFrame, zones: list[Zone]) -> None:
-    """A zone is mitigated by the first candle after C3 that trades at least halfway into it (Dec 30: was any touch,
-    which killed his USDCHF and ETH zones on a shallow wick)."""
+    """A zone is mitigated by the first candle after C3 that trades MITIGATION_DEPTH into it, measured from the edge
+    price meets first (top of a bullish zone, bottom of a bearish one). Depth 0 = any wick into the zone.
+    Dec 31 fix: bullish depth was measured from the bottom, so a demand zone needed a full-depth wick (USDCAD)."""
     h, l = df["high"].to_numpy(), df["low"].to_numpy()
     for z in zones:
-        mid = z.bottom + (z.top - z.bottom) * MITIGATION_DEPTH
+        hgt = z.top - z.bottom
+        mid = z.bottom + hgt * MITIGATION_DEPTH if z.direction == "bearish" else z.top - hgt * MITIGATION_DEPTH
         for j in range(z.end_idx + 3, len(df)):
             deep = (h[j] >= mid and l[j] <= z.top) if z.direction == "bearish" else (l[j] <= mid and h[j] >= z.bottom)
             if deep:

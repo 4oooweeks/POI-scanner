@@ -63,6 +63,21 @@ def test_mitigation_kills_zone():
     assert bear_zone(d.detect(make(rows))).mitigated_idx is None
 
 
+def test_bullish_shallow_wick_mitigates():
+    """Dec 31 (Otto, USDCAD): a wick into the top of a demand zone mitigates it."""
+    import types
+    n = 12
+    df = pd.DataFrame({"open": [1.10] * n, "high": [1.11] * n, "low": [1.10] * n, "close": [1.105] * n})
+    z = types.SimpleNamespace(direction="bullish", top=1.0950, bottom=1.0900, end_idx=2, mitigated_idx=None)
+    df.loc[8, "low"] = 1.0945  # shallow wick: 10% into the zone
+    d.mark_mitigation(df, [z])
+    assert z.mitigated_idx == 8
+    z2 = types.SimpleNamespace(direction="bullish", top=1.0950, bottom=1.0900, end_idx=2, mitigated_idx=None)
+    df.loc[8, "low"] = 1.0955  # stays above the zone
+    d.mark_mitigation(df, [z2])
+    assert z2.mitigated_idx is None
+
+
 def test_no_alert_without_confluence():
     # Same gap but no sweep, no BOS possible, no older zone.
     rows = [
