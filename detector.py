@@ -56,6 +56,8 @@ class Zone:
     chain_from: "Zone | None" = None   # earlier zone this one chains from
     chain_touch: int = -1    # candle where price reached that earlier zone
     lq: bool = False         # liquidity resting in front of the zone (Dec 9, HP confluence)
+    adjacent: bool = False   # Dec 31: formed 1-2 candles after an earlier same-side zone = chains off it
+    hidden: bool = False     # Dec 31 (Otto): an older zone a newer one chained from; only the newer is shown
     lq_idx: int = -1
     lq_price: float = 0.0
     notes: list[str] = field(default_factory=list)
@@ -85,14 +87,23 @@ def find_fvg_zones(df: pd.DataFrame) -> list[Zone]:
 
 
 def merge_stacked(zones: list[Zone]) -> list[Zone]:
-    """Gaps formed back to back in one move become ONE zone, anchored on the first
-    candle of the move. Bearish: bottom = first C1 low, top = highest high of the run.
-    Bullish: top = first C1 high, bottom = lowest low of the run."""
+    """Dec 31 (Otto, USDCAD): a zone whose C1 forms 2-3 candles after an earlier same-side zone AND trades back
+    into it chains off it: the newer zone keeps its own candle (no swing extension), the older one is hidden.
+    Gaps stacked back to back with no overlap (one clean push) are still one zone anchored on the first candle."""
     out: list[Zone] = []
     for z in zones:
         z.end_idx = z.idx
-        prev = out[-1] if out else None
-        if prev and prev.direction == z.direction and z.idx == prev.end_idx + 1:
+        prev = next((p for p in reversed(out) if p.direction == z.direction and 0 < z.idx - p.end_idx <= 3), None)
+        # a chain needs a pullback: the newer C1 forms after the older gap's C2 (2-3 candles on) and trades back into it
+        touching = prev is not None and z.idx - prev.end_idx >= 2 and z.bottom <= prev.top and z.top >= prev.bottom
+        if touching:
+            # the newer C1 traded back into the older zone: it chains off it
+            z.adjacent = z.chain = True
+            z.chain_from = prev
+            prev.hidden = True
+            out.append(z)
+        elif prev is not None and z.idx == prev.end_idx + 1:
+            # pure displacement (gaps stacked with no overlap): still one zone, anchored on the first candle
             prev.end_idx = z.idx
             if z.direction == "bearish":
                 prev.top = max(prev.top, z.top)
@@ -137,6 +148,8 @@ def extend_to_extreme(df: pd.DataFrame, zones: list[Zone], swings) -> None:
     started the leg. Zones at such a swing are marked extreme. The swing must still be the
     start of the same leg: no opposite swing between it and C1."""
     for z in zones:
+        if z.adjacent:
+            continue
         kind = "high" if z.direction == "bearish" else "low"
         opp = "low" if kind == "high" else "high"
         s = [x for x in swings if x[2] == kind and z.idx - EXTREME_TOL <= x[0] <= z.end_idx + 1
@@ -160,7 +173,7 @@ def extend_to_internal(df: pd.DataFrame, zones: list[Zone], liq) -> None:
     """Zones not at a 4H swing extreme still run to the 2/2 fractal high (supply) / low (demand) of the
     pullback they formed at, within INTERNAL_TOL candles of C1. Not marked extreme."""
     for z in zones:
-        if z.extreme:
+        if z.extreme or z.adjacent:
             continue
         kind = "high" if z.direction == "bearish" else "low"
         s = [x for x in liq if x[1] == kind and z.idx - INTERNAL_TOL <= x[0] <= z.end_idx + 1]
@@ -191,10 +204,11 @@ def refine_large(df: pd.DataFrame, zones: list[Zone]) -> None:
         span = range(min(a, z.idx), min(z.end_idx + 1, len(df) - 1) + 1)
         if z.direction == "bearish":
             k = max(span, key=lambda j: h[j])
-            cands = [(l[k], z.top), (l[z.idx], h[z.idx])]
+            cands = [(l[z.idx], z.top), (l[k], z.top)]
         else:
             k = min(span, key=lambda j: l[j])
-            cands = [(z.bottom, h[k]), (l[z.idx], h[z.idx])]
+            cands = [(z.bottom, h[z.idx]), (z.bottom, h[k])]
+        # Dec 31 (Otto, USDCAD): never cut off the extreme wick. Keep it, pull in the other edge (C1 first)
         for bot, top in cands:
             if MIN_ZONE_RATIO * r <= top - bot <= MAX_ZONE_RATIO * r and z.bottom <= bot < top <= z.top:
                 z.range_top, z.range_bottom = max(z.range_top, z.top), min(z.range_bottom, z.bottom)
@@ -222,7 +236,7 @@ def dedupe_same_leg(zones: list[Zone]) -> list[Zone]:
     Same direction + same extreme candle + overlapping boxes = one zone: keep the first (origin of the move)."""
     out: list[Zone] = []
     for z in sorted(zones, key=lambda z: z.idx):
-        if any(o.direction == z.direction and o.extreme_idx is not None and o.extreme_idx == z.extreme_idx
+        if not z.adjacent and any(o.direction == z.direction and o.extreme_idx is not None and o.extreme_idx == z.extreme_idx
                and min(o.top, z.top) > max(o.bottom, z.bottom) for o in out):
             continue
         out.append(z)
@@ -404,6 +418,7 @@ def mark_chains(df: pd.DataFrame, zones: list[Zone], swings) -> None:
             if reached and touching and held:
                 z.chain = True
                 z.chain_from = old
+                old.hidden = True
                 hit = (h[a:b] >= old.bottom - tol) if z.direction == "bearish" else (l[a:b] <= old.top + tol)
                 z.chain_touch = a + int(hit.argmax())
                 z.notes.append(f"chains with zone from {old.time:%Y-%m-%d %H:%M}")
@@ -538,7 +553,7 @@ def detect(df: pd.DataFrame) -> list[Zone]:
     t = daily_trend(df)
     for z in zones:
         z.trend = None if t is None else ("pro" if z.direction == t else "counter")
-    return zones
+    return [z for z in zones if not z.hidden]
 
 
 def avg_range(df: pd.DataFrame, period: int = ATR_PERIOD) -> float:

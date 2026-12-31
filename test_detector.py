@@ -572,3 +572,20 @@ def test_track_follows_a_called_zone():
     df.iloc[12, df.columns.get_loc("high")] = 1.0065
     out = track.follow(df, r)
     assert out["status"] == "Stopped" and out["max_r"] == 3.0 and isinstance(out["max_r"], float)
+
+
+def test_pullback_chain_shows_only_newer_zone():
+    """Dec 31 (Otto, USDCAD): a new demand gap whose C1 trades back into the zone just below chains off it."""
+    rows = [
+        (1.1000, 1.1005, 1.0990, 1.1000),
+        (1.1000, 1.1004, 1.0985, 1.0990),  # 1: C1 of the first gap
+        (1.0990, 1.1040, 1.0988, 1.1035),  # 2: push
+        (1.1035, 1.1045, 1.1010, 1.1040),  # 3: C3 low > C1 high
+        (1.1040, 1.1042, 1.1001, 1.1005),  # 4: pulls back into the first zone = C1 of the second gap
+        (1.1005, 1.1070, 1.1004, 1.1065),  # 5: push
+        (1.1065, 1.1080, 1.1050, 1.1075),  # 6: C3 low > C1 high
+        (1.1075, 1.1085, 1.1060, 1.1080),
+    ]
+    zones = [z for z in d.detect(make(rows)) if z.direction == "bullish"]
+    assert [z.idx for z in zones] == [4]
+    assert zones[0].chain and zones[0].bottom == 1.1001
