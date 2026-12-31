@@ -51,7 +51,7 @@ def _b64(png: Path | None) -> str | None:
 
 def symbol_of(text: str) -> str:
     """Captions start with the symbol, e.g. 'EURUSD 4H POI spotted.' or 'Side · GBPCHF 4H POI'."""
-    words = text.replace("Side · ", "").split()
+    words = [w for w in text.replace("Side · ", "").split() if w not in ("A+", "A", "B", "C")]   # Dec 31: skip the grade tag
     return words[0] if words else ""
 
 
