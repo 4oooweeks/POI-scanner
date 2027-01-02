@@ -740,7 +740,7 @@ def alerts(df: pd.DataFrame, zones: list[Zone] | None = None) -> list[tuple[Zone
 
 # ---------- trade plan (Dec 31, Otto: Omentis suggests TP and SL for every zone) ----------
 MIN_RR = 1.5          # demo rules: skip a target closer than 1.5R
-SL_BUFFER = 0.05      # stop sits this x avg 4H range beyond the far edge
+SL_BUFFER = 0.0       # Jan 2 (Otto): "it shouldn't include a small buffer": stop exactly at the far edge (was 0.05x avg range)
 
 
 def trade_plan(df: pd.DataFrame, z: Zone) -> dict:
