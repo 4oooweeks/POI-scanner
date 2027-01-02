@@ -172,6 +172,26 @@ def extend_to_extreme(df: pd.DataFrame, zones: list[Zone], swings) -> None:
             z.range_bottom = min(z.range_bottom, z.bottom)
 
 
+def extend_to_last_opposite(df: pd.DataFrame, zones: list[Zone]) -> None:
+    """Jan 2 (Otto, LINKUSD: "the zone should have covered the low of the last bullish candle"): a supply zone's
+    bottom reaches the low of the last bullish candle before the drop (from the swing high to C1); a demand
+    zone's top reaches the high of the last bearish candle before the rally."""
+    o, c, h, l = (df[k].to_numpy() for k in ("open", "close", "high", "low"))
+    for z in zones:
+        if z.adjacent or not z.extreme or z.extreme_idx is None:
+            continue   # only zones at a swing extreme: the candle that made the high/low opens the leg
+        start = z.extreme_idx
+        bear = z.direction == "bearish"
+        js = [j for j in range(max(start, 0), z.idx) if (c[j] > o[j] if bear else c[j] < o[j])]
+        if not js:
+            continue
+        j = js[-1]
+        if bear and l[j] < z.bottom:
+            z.bottom = float(l[j]); z.range_bottom = min(z.range_bottom, z.bottom)
+        elif not bear and h[j] > z.top:
+            z.top = float(h[j]); z.range_top = max(z.range_top, z.top)
+
+
 INTERNAL_TOL = 0   # Dec 11 (XAUUSD) was 2. Dec 31 (Otto, USDCAD Dec 29): the zone does NOT reach back to a pullback low before C1
 
 
@@ -578,6 +598,7 @@ def detect(df: pd.DataFrame) -> list[Zone]:
     extend_to_extreme(df, zones, swings)
     extend_to_internal(df, zones, liq)
     refine_large(df, zones)
+    extend_to_last_opposite(df, zones)
     zones = drop_small(df, zones)          # Dec 31 (USDCAD Nov 5): drop minor zones BEFORE deduping, so a minor
     zones = dedupe_same_leg(zones)         # first zone can't knock out the real one of the same leg
     mark_invalidation(df, zones)
