@@ -271,6 +271,41 @@ def dedupe_same_leg(zones: list[Zone]) -> list[Zone]:
     return out
 
 
+def widen_small_chains(df: pd.DataFrame, zones: list[Zone], swings) -> None:
+    """Jan 2 (Otto, ETHUSD Jan 1 supply 1575-1628): a zone too thin to keep, at a swing extreme, whose pullback
+    rallied into an earlier same-side zone (a chain), is marked over the whole pullback: from the swing that
+    started it to the extreme. Only if that stays under MAX_ZONE_RATIO."""
+    h, l = df["high"].to_numpy(), df["low"].to_numpy()
+    rng = (df["high"] - df["low"]).rolling(ATR_PERIOD, min_periods=1).mean().to_numpy()
+    for z in zones:
+        r = rng[z.idx]
+        if z.adjacent or not z.extreme or (z.top - z.bottom) >= MIN_ZONE_RATIO * r:
+            continue
+        # never let a widened thin zone replace a real zone of the same leg (USDCAD Nov 5)
+        if any(o is not z and o.direction == z.direction and o.extreme_idx == z.extreme_idx and
+               (o.top - o.bottom) >= MIN_ZONE_RATIO * rng[o.idx] for o in zones):
+            continue
+        bear = z.direction == "bearish"
+        starts = [sw for sw in swings if sw[2] == ("low" if bear else "high") and sw[0] < z.idx]
+        if not starts:
+            continue
+        a = starts[-1][0]
+        edge = float(l[a]) if bear else float(h[a])
+        if (z.top - edge if bear else edge - z.bottom) > MAX_ZONE_RATIO * r:
+            continue
+        tol = CHAIN_TOLERANCE * r
+        hit = any(o is not z and o.direction == z.direction and o.idx < a and
+                  (h[a:z.idx + 1].max() >= o.bottom - tol if bear else l[a:z.idx + 1].min() <= o.top + tol)
+                  for o in zones)
+        if not hit:
+            continue
+        if bear:
+            z.bottom = min(z.bottom, edge); z.range_bottom = min(z.range_bottom, z.bottom)
+        else:
+            z.top = max(z.top, edge); z.range_top = max(z.range_top, z.top)
+        z.notes.append("marked over the whole pullback into the earlier zone")
+
+
 def drop_small(df: pd.DataFrame, zones: list[Zone]) -> list[Zone]:
     rng = (df["high"] - df["low"]).rolling(ATR_PERIOD, min_periods=1).mean().to_numpy()
     return [z for z in zones if (z.top - z.bottom) >= MIN_ZONE_RATIO * rng[z.idx]]
@@ -650,6 +685,7 @@ def detect(df: pd.DataFrame) -> list[Zone]:
     extend_to_internal(df, zones, liq)
     refine_large(df, zones)
     extend_to_last_opposite(df, zones)
+    widen_small_chains(df, zones, swings)
     zones = drop_small(df, zones)          # Dec 31 (USDCAD Nov 5): drop minor zones BEFORE deduping, so a minor
     zones = dedupe_same_leg(zones)         # first zone can't knock out the real one of the same leg
     mark_invalidation(df, zones)
