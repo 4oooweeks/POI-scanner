@@ -430,8 +430,9 @@ def mark_chains(df: pd.DataFrame, zones: list[Zone], swings) -> None:
         for old in zones:
             if old is z or old.direction != z.direction or old.idx >= z.idx:
                 continue
-            # old zone must still have been live when the pullback started
-            if old.mitigated_idx is not None and old.mitigated_idx < a:
+            # Jan 2 (Otto, ETH): a tapped (mitigated) zone can still be chained off; only one that already did
+            # its job (price ran past its leg) before the pullback started can't
+            if old.used_idx is not None and old.used_idx < a:
                 continue
             if z.direction == "bearish":
                 reached = h[a:b].max() >= old.bottom - tol
