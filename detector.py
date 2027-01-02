@@ -524,9 +524,31 @@ def internal_structure(day: pd.DataFrame) -> list[tuple[int, str, float, int, in
     return out
 
 
+BIAS_DAYS = 63   # ~3 months of daily candles
+
+
+def bias_3m(day: pd.DataFrame) -> str | None:
+    """Jan 2 (Otto, TRX: "if you just zoom out you can tell we've been bearish recently"). Over the last 3 months:
+    bearish when the low came after the high and price is still in the lower half of that range; bullish mirrors.
+    Otherwise None (e.g. price has won back half the fall), and internal structure decides."""
+    d = day.tail(BIAS_DAYS)
+    if len(d) < 20:
+        return None
+    hi_i, lo_i = int(d["high"].to_numpy().argmax()), int(d["low"].to_numpy().argmin())
+    mid, last = (d["high"].max() + d["low"].min()) / 2, float(d["close"].iloc[-1])
+    if lo_i > hi_i and last < mid:
+        return "bearish"
+    if hi_i > lo_i and last > mid:
+        return "bullish"
+    return None
+
+
 def daily_trend(df: pd.DataFrame) -> str | None:
-    """Daily INTERNAL structure decides pro vs counter trend (Otto, Dec 11)."""
+    """The 3-month bias first, then daily INTERNAL structure (Otto, Dec 11) when the 3 months are mixed."""
     day = to_daily(df[["open", "high", "low", "close"]].astype(float))
+    b = bias_3m(day)
+    if b:
+        return b
     ev = internal_structure(day) if len(day) >= 5 else []
     return ev[-1][1] if ev else None
 
@@ -552,6 +574,9 @@ def trend_stack(df: pd.DataFrame) -> dict:
     wk = day.resample("W-FRI").agg({"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
     w, _ = _trend_of(wk)
     dd, streak = _trend_of(day)
+    b = bias_3m(day)
+    if b and b != dd:   # Jan 2: the 3-month picture overrides a short bounce; no "clean streak" point then
+        dd, streak = b, 0
     h4, _ = _trend_of(o)
     return {"w": w, "d": dd, "h4": h4, "streak": streak}
 
