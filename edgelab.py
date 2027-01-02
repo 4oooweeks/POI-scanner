@@ -71,7 +71,8 @@ def briefing(group: str, text: str) -> bool:
 
 def zone_dict(symbol: str, z, dist: float) -> dict:
     tags = [name for name, on in (("sweep", z.sweep), ("chain", z.chain), ("bos", z.bos),
-                                  ("extreme", z.extreme), ("lq", z.lq)) if on]
+                                  ("extreme", z.extreme), ("lq", z.lq), ("flip", z.flip),
+                                  ("first chain", z.first_chain)) if on]
     return {"symbol": symbol, "dir": z.direction, "lo": float(z.bottom), "hi": float(z.top),
             "t": z.time.isoformat() if hasattr(z.time, "isoformat") else str(z.time),
             "from": _from(symbol, z),

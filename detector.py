@@ -56,6 +56,8 @@ class Zone:
     chain_from: "Zone | None" = None   # earlier zone this one chains from
     chain_touch: int = -1    # candle where price reached that earlier zone
     lq: bool = False         # liquidity resting in front of the zone (Dec 9, HP confluence)
+    flip: bool = False       # Jan 2 (Otto, ETH): sits on an earlier opposite zone that price broke through
+    first_chain: bool = False   # Jan 2 (Otto): chains off a zone that wasn't itself a chain (the cleanest)
     adjacent: bool = False   # Dec 31: formed 1-2 candles after an earlier same-side zone = chains off it
     hidden: bool = False     # Dec 31 (Otto): an older zone a newer one chained from; only the newer is shown
     lq_idx: int = -1
@@ -64,7 +66,7 @@ class Zone:
 
     @property
     def confluences(self) -> list[str]:
-        return [n for n, ok in (("sweep", self.sweep), ("chain", self.chain), ("BOS", self.bos),
+        return [n for n, ok in (("sweep", self.sweep), ("chain", self.chain), ("flip", self.flip), ("BOS", self.bos),
                                          ("LQ", self.lq)) if ok]
 
     @property
@@ -444,10 +446,33 @@ def mark_chains(df: pd.DataFrame, zones: list[Zone], swings) -> None:
             if reached and touching and held:
                 z.chain = True
                 z.chain_from = old
+                z.first_chain = not old.chain
                 old.hidden = True
                 hit = (h[a:b] >= old.bottom - tol) if z.direction == "bearish" else (l[a:b] <= old.top + tol)
                 z.chain_touch = a + int(hit.argmax())
                 z.notes.append(f"chains with zone from {old.time:%Y-%m-%d %H:%M}")
+                break
+
+
+FLIP_WINDOW = 30   # the break must be recent: within 30 4H candles (~5 trading days) before the new zone
+
+
+def mark_flips(zones: list[Zone], df: pd.DataFrame | None = None) -> None:
+    """Jan 2 (Otto, ETHUSD: "Chain + FLIP which makes it HP"): a zone that forms on top of an earlier zone of the
+    opposite side which price had already broken through (past its far edge). Broken demand becomes supply and
+    vice versa."""
+    for z in zones:
+        for o in zones:
+            if o.direction == z.direction or o.idx >= z.idx or o.invalid_idx is None or o.invalid_idx > z.idx \
+                    or z.idx - o.invalid_idx > FLIP_WINDOW:
+                continue
+            if df is not None:   # broken by a CLOSE past the far edge, not just a wick
+                c = df["close"].to_numpy()[o.invalid_idx:z.idx + 1]
+                if not ((c < o.bottom).any() if o.direction == "bullish" else (c > o.top).any()):
+                    continue
+            if z.bottom <= o.top and z.top >= o.bottom:
+                z.flip = True
+                z.notes.append(f"flips the {o.direction} zone from {o.time:%Y-%m-%d %H:%M}")
                 break
 
 
@@ -634,6 +659,7 @@ def detect(df: pd.DataFrame) -> list[Zone]:
     swings = structure_swings(df)
     mark_bos(df, zones, swings)
     mark_chains(df, zones, swings)
+    mark_flips(zones, df)
     t = daily_trend(df)
     for z in zones:
         z.trend = None if t is None else ("pro" if z.direction == t else "counter")
@@ -706,9 +732,10 @@ def trade_plan(df: pd.DataFrame, z: Zone) -> dict:
 
 def grade(z: Zone) -> str:
     """Dec 31: the buckets from Otto's backtests. A+ = pro trend + sweep + chain, A = pro trend + chain,
-    B = pro trend, C = counter trend or still too large."""
+    B = pro trend, C = counter trend or still too large. Jan 2 (Otto, ETH): chain + flip is A+ too
+    ("double confluence"); not in the backtests yet."""
     if z.large or z.trend != "pro":
         return "C"
-    if z.chain and z.sweep:
+    if z.chain and (z.sweep or z.flip):
         return "A+"
     return "A" if z.chain else "B"

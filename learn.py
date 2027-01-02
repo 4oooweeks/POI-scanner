@@ -26,7 +26,7 @@ QUIET_CALLS = 80    # calls before low-odds charts stop buzzing
 QUIET_BELOW = 0.15  # take probability under which a zone counts as low odds
 L2 = 1.0
 
-FEATURES = ["pro trend", "sweep", "chain", "LQ in front", "BOS", "extreme", "refined", "still large",
+FEATURES = ["pro trend", "sweep", "chain", "flip", "first chain", "LQ in front", "BOS", "extreme", "refined", "still large",
             "zone height", "distance", "trend score", "main watchlist", "side FX", "crypto"]
 
 
@@ -37,6 +37,8 @@ def features(z: dict) -> list[float]:
         1.0 if str(z.get("kind", "")).startswith("pro") else 0.0,
         1.0 if "sweep" in tags else 0.0,
         1.0 if "chain" in tags else 0.0,
+        1.0 if "flip" in tags else 0.0,
+        1.0 if "first chain" in tags else 0.0,
         1.0 if "lq" in tags else 0.0,
         1.0 if "bos" in tags else 0.0,
         1.0 if "extreme" in tags else 0.0,

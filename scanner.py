@@ -380,7 +380,7 @@ ZONE_GREY = "#9ea3ad"
 # Dec 31 (Otto: "the charts still look really bad"): the same colours as his TradingView indicator
 DEMAND, SUPPLY = "#089981", "#f23645"
 DEMAND_LINE, SUPPLY_LINE = "#089981", "#f23645"
-GRADE_TXT = {"A+": "pro trend · sweep · chain", "A": "pro trend · chain", "B": "pro trend", "C": "counter trend"}
+GRADE_TXT = {"A+": "pro trend · chain · sweep or flip", "A": "pro trend · chain", "B": "pro trend", "C": "counter trend"}
 
 
 PRO_FILL, PRO_EDGE = "#dcf2e2", "#6cc28a"   # Dec 11 (Otto): pro-trend zones green, counter-trend grey
