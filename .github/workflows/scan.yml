@@ -79,7 +79,7 @@ jobs:
           EDGELAB_URL: ${{ secrets.EDGELAB_URL }}
           EDGELAB_KEY: ${{ secrets.EDGELAB_KEY }}
       - name: Log and follow the zones you called (Notion > 4H POIs Backtest, Taken = Scanner)
-        if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe' && github.event.inputs.kind != 'diagnose'
+        if: false   # Jan 2 (Otto): "stop journaling the trades, let me do it all manually"
         continue-on-error: true   # tracking must never block the scan
         run: python track.py   # uses the FXCM files above when present
         env:
