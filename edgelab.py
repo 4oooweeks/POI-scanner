@@ -92,6 +92,8 @@ def _from(symbol: str, z):
     extreme (the swing high/low) when that candle is earlier than C1, like his TradingView boxes."""
     df = _DF.get(symbol)
     i = min(z.idx, z.extreme_idx) if z.extreme_idx is not None else z.idx
+    if getattr(z, "start_idx", None) is not None:   # Jan 2 (ETH): a whole-pullback zone starts at the pullback
+        i = min(i, z.start_idx)
     if df is None or not (0 <= i < len(df)):
         return None
     t = df.index[i]

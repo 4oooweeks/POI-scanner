@@ -57,7 +57,8 @@ class Zone:
     chain_touch: int = -1    # candle where price reached that earlier zone
     lq: bool = False         # liquidity resting in front of the zone (Dec 9, HP confluence)
     flip: bool = False       # Jan 2 (Otto, ETH): sits on an earlier opposite zone that price broke through
-    first_chain: bool = False   # Jan 2 (Otto): chains off a zone that wasn't itself a chain (the cleanest)
+    first_chain: bool = False
+    start_idx: int | None = None   # Jan 2 (ETH): where the box starts when it covers a whole pullback   # Jan 2 (Otto): chains off a zone that wasn't itself a chain (the cleanest)
     adjacent: bool = False   # Dec 31: formed 1-2 candles after an earlier same-side zone = chains off it
     hidden: bool = False     # Dec 31 (Otto): an older zone a newer one chained from; only the newer is shown
     lq_idx: int = -1
@@ -303,6 +304,7 @@ def widen_small_chains(df: pd.DataFrame, zones: list[Zone], swings) -> None:
             z.bottom = min(z.bottom, edge); z.range_bottom = min(z.range_bottom, z.bottom)
         else:
             z.top = max(z.top, edge); z.range_top = max(z.range_top, z.top)
+        z.start_idx = a
         z.notes.append("marked over the whole pullback into the earlier zone")
 
 
