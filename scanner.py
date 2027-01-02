@@ -83,6 +83,9 @@ def to_4h(h1: pd.DataFrame, now: pd.Timestamp | None = None, calendar: str = "ny
     # FX is closed Fri 17:00 to Sun 17:00 New York: drop any stray weekend ticks so candles match TradingView
     wd, hr = h1.index.day_of_week, h1.index.hour
     h1 = h1[~((wd == 5) | ((wd == 4) & (hr >= 17)) | ((wd == 6) & (hr < 17)))]
+    # Jan 2 (Otto, GBPJPY spike): Christmas and New Year's Day sessions are junk on free feeds; FXCM has no candles
+    sess = (h1.index + pd.Timedelta(hours=7))
+    h1 = h1[~(((sess.month == 12) & (sess.day == 25)) | ((sess.month == 1) & (sess.day == 1)))]
     out = h1.resample("4h", offset="1h").agg(
         {"open": "first", "high": "max", "low": "min", "close": "last"}).dropna()
     now = (now or pd.Timestamp.now(tz="America/New_York")).tz_convert("America/New_York").tz_localize(None)
