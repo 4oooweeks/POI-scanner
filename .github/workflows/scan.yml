@@ -88,6 +88,18 @@ jobs:
           OANDA_TOKEN: ${{ secrets.OANDA_TOKEN }}
           EDGELAB_URL: ${{ secrets.EDGELAB_URL }}
           EDGELAB_KEY: ${{ secrets.EDGELAB_KEY }}
+      - name: Publish candles for Omentis (bars branch, one commit, replaced every scan)
+        if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe' && github.event.inputs.kind != 'diagnose' && github.event.inputs.kind != 'track'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          [ -d bars_out ] || exit 0
+          cd bars_out
+          git init -q -b bars
+          git add .
+          git -c user.name="poi-scanner" -c user.email="poi-scanner@users.noreply.github.com" commit -qm "4H candles from the latest scan"
+          git push -qf "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" bars
       - name: Save alert memory
         if: github.event.inputs.kind != 'review' && github.event.inputs.kind != 'probe' && github.event.inputs.kind != 'diagnose' && github.event.inputs.kind != 'track'
         run: |

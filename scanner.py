@@ -759,6 +759,23 @@ def fetch_market(symbol: str, group: str, calendar: str, td_key: str | None) -> 
 MODEL = learn.Model([])   # replaced in main() by one trained on Otto's calls in Omentis
 
 
+BARS_DIR = HERE / "bars_out"
+
+
+def save_bars(symbol: str, df: pd.DataFrame) -> None:
+    """Jan 2 (Otto: "often pairs don't load" in Omentis): every scan writes each market's last 400 4H candles
+    (the exact candles the zones come from). The workflow force-pushes them to the repo's `bars` branch, and
+    Omentis draws them straight away while it fetches the newest prices."""
+    try:
+        BARS_DIR.mkdir(exist_ok=True)
+        x = df.tail(400)
+        key = re.sub(r"[^A-Z0-9]", "", symbol.upper())
+        r = lambda col: [round(float(v), 6) for v in x[col]]
+        (BARS_DIR / f"{key}.json").write_text(json.dumps({"t": [int(v) // 10**6 for v in x.index.asi8], "o": r("open"), "h": r("high"), "l": r("low"), "c": r("close")}, separators=(",", ":")))
+    except Exception as e:   # never stops the scan
+        print(f"[bars] {symbol}: {e}")
+
+
 def scored(zs: list[dict], group: str) -> list[dict]:
     """Tag each zone with its group and the model's take probability ("fit"); None until the model is active."""
     for z in zs:
@@ -892,6 +909,7 @@ def main() -> None:
             try:
                 df = fetch_market(s, group, calendar, td_key)
                 edgelab.remember(s, df)
+                save_bars(s, df)
                 markets.append((s, df))
                 print(f"[{group}] {s}: {len(df)} candles, last {df.index[-1]}, close {df['close'].iloc[-1]}")
             except Exception as e:  # one bad market must not stop the others

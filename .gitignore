@@ -3,3 +3,4 @@ __pycache__/
 *.csv
 .pytest_cache/
 fxcm/
+bars_out/
